@@ -1,0 +1,60 @@
+# PROJECT_STATUS.md
+
+## Current Phase
+
+Phase 1: Enterprise self-hosted MVP skeleton.
+
+## Completed
+
+- Created monorepo structure.
+- Added Codex governance files.
+- Added Docker Compose for PostgreSQL + pgvector, Redis, MinIO, Spring Boot API, FastAPI Runtime, Vue Web, Nginx.
+- Added initial PostgreSQL schema script.
+- Added Spring Boot API skeleton.
+- Added FastAPI Runtime skeleton.
+- Added Vue 3 frontend skeleton.
+- Added deployment and check scripts.
+- Added configurable Docker Hub mirror prefixes for Docker Compose deployment.
+- Added a Maven mirror configuration for containerized `agentflow-api` builds.
+- Fixed `agentflow-api` Maven compiler release to Java 17 for container builds.
+
+## In Progress
+
+- None.
+
+## Not Started
+
+- JWT authentication.
+- Agent configuration CRUD.
+- Tool configuration CRUD.
+- Agent Run creation and queueing.
+- Planner.
+- Executor.
+- Tool Gateway.
+- Trace timeline.
+- Structured Output validation.
+- Policy application example Agent.
+- File upload and document indexing.
+- Eval Harness.
+- Human Review.
+- Memory Guard.
+- RBAC and tenant isolation.
+
+## Current Architecture
+
+- `agentflow-api`: Spring Boot business backend.
+- `agentflow-runtime`: FastAPI runtime.
+- `agentflow-web`: Vue 3 frontend.
+- PostgreSQL stores business data, Trace, Eval, AgentState, Audit.
+- Redis handles queue, cache, lock, and runtime status.
+- MinIO stores uploaded files and generated reports.
+- Nginx handles reverse proxy.
+
+## Important Constraints
+
+- Do not implement synchronous long-running Agent execution.
+- Do not let LLM directly call tools.
+- Do not bypass Tool Contract validation.
+- Do not remove `tenant_id` fields.
+- Do not store API keys in code.
+- Do not merge API and Runtime services.

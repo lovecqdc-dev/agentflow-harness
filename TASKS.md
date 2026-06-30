@@ -1,0 +1,39 @@
+# TASKS.md
+
+## Phase 1: Project Skeleton
+
+- [x] Create monorepo structure.
+- [x] Add Docker Compose.
+- [x] Add database init SQL.
+- [x] Add Spring Boot API skeleton.
+- [x] Add FastAPI Runtime skeleton.
+- [x] Add Vue Web skeleton.
+- [x] Add Nginx config.
+- [x] Add Codex governance docs.
+
+## Phase 2: Backend Foundation
+
+- [ ] Implement user table and JWT authentication.
+- [ ] Implement unified tenant context.
+- [ ] Implement audit log service.
+- [ ] Implement Agent Config CRUD.
+- [ ] Implement Tool Config CRUD.
+- [ ] Implement Agent-Tool relation management.
+- [ ] Implement Output Schema management.
+
+## Phase 3: Agent Run Chain
+
+- [ ] Implement Agent Run creation.
+- [ ] Implement Run status machine.
+- [ ] Implement Redis queue for async run dispatch.
+- [ ] Implement Runtime start/resume/cancel APIs.
+- [ ] Implement Planner.
+- [ ] Implement Executor.
+- [ ] Implement Tool Gateway.
+- [ ] Implement AgentState snapshots.
+- [ ] Implement Trace Span records.
+- [ ] Implement SSE run status stream.
+
+## Suggested Next Codex Task
+
+Implement JWT authentication and current-user context in `agentflow-api`.

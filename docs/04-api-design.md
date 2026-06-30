@@ -1,0 +1,391 @@
+# AgentFlow API 设计
+
+## 1. API 设计原则
+
+1. 所有业务接口统一以 `/api` 开头；
+2. Runtime 内部接口统一以 `/runtime` 开头；
+3. 所有 API 返回统一响应结构；
+4. 所有写操作必须鉴权；
+5. 所有查询必须带租户上下文；
+6. 长任务不使用同步阻塞方式；
+7. Agent Run 创建后返回 runId；
+8. 前端通过轮询或 SSE 查询运行状态。
+
+## 2. 统一响应格式
+
+```json
+{
+  "code": "0",
+  "message": "success",
+  "data": {},
+  "traceId": "optional"
+}
+```
+
+错误示例：
+
+```json
+{
+  "code": "VALIDATION_ERROR",
+  "message": "参数校验失败",
+  "data": null,
+  "traceId": "optional"
+}
+```
+
+## 3. 通用错误码
+
+| code | 说明 |
+|---|---|
+| 0 | 成功 |
+| VALIDATION_ERROR | 参数校验失败 |
+| UNAUTHORIZED | 未登录 |
+| FORBIDDEN | 无权限 |
+| NOT_FOUND | 资源不存在 |
+| TENANT_REQUIRED | 缺少租户 |
+| INTERNAL_ERROR | 系统异常 |
+| TOOL_NOT_FOUND | 工具不存在 |
+| PERMISSION_DENIED | 工具权限不足 |
+| SCHEMA_INVALID | Schema 校验失败 |
+| RUN_STATUS_INVALID | 任务状态不允许操作 |
+| REVIEW_REQUIRED | 需要人工审核 |
+
+## 4. 健康检查
+
+```text
+GET /api/health
+```
+
+响应：
+
+```json
+{
+  "code": "0",
+  "message": "success",
+  "data": {
+    "service": "agentflow-api",
+    "status": "UP"
+  }
+}
+```
+
+Runtime：
+
+```text
+GET /health
+```
+
+## 5. 登录认证接口
+
+```text
+POST /api/auth/login
+GET  /api/auth/me
+POST /api/auth/logout
+```
+
+登录请求：
+
+```json
+{
+  "username": "admin",
+  "password": "Admin@123456"
+}
+```
+
+登录响应：
+
+```json
+{
+  "token": "jwt_token",
+  "user": {
+    "userId": "u001",
+    "username": "admin",
+    "tenantId": "default",
+    "roles": ["SYSTEM_ADMIN"]
+  }
+}
+```
+
+## 6. Agent 配置接口
+
+```text
+POST   /api/agents
+GET    /api/agents
+GET    /api/agents/{id}
+PUT    /api/agents/{id}
+POST   /api/agents/{id}/publish
+POST   /api/agents/{id}/disable
+POST   /api/agents/{id}/archive
+GET    /api/agents/{id}/versions
+```
+
+创建 Agent 请求：
+
+```json
+{
+  "agentCode": "policy_application_agent",
+  "agentName": "政策申报分析 Agent",
+  "description": "用于分析企业是否符合政策申报条件",
+  "systemPrompt": "你是一个企业政策申报分析助手，必须基于工具结果和引用证据给出判断。",
+  "modelProvider": "deepseek",
+  "modelName": "deepseek-chat",
+  "toolIds": [1, 2, 3],
+  "outputSchemaId": 1,
+  "memoryEnabled": true,
+  "humanReviewEnabled": true,
+  "maxSteps": 8
+}
+```
+
+Agent 状态：
+
+```text
+DRAFT
+TESTING
+PUBLISHED
+DISABLED
+ARCHIVED
+```
+
+## 7. Tool 配置接口
+
+```text
+POST   /api/tools
+GET    /api/tools
+GET    /api/tools/{id}
+PUT    /api/tools/{id}
+POST   /api/tools/{id}/test
+POST   /api/tools/{id}/disable
+GET    /api/tools/{id}/calls
+```
+
+创建 Tool 请求：
+
+```json
+{
+  "toolCode": "condition_match_tool",
+  "toolName": "条件匹配工具",
+  "description": "根据政策条件和企业资料进行逐项匹配",
+  "toolType": "RULE_CHECK",
+  "inputSchema": {
+    "type": "object",
+    "required": ["policyConditions", "companyProfile"]
+  },
+  "outputSchema": {
+    "type": "object",
+    "required": ["conditionResults", "overallStatus"]
+  },
+  "riskLevel": "LOW",
+  "timeoutSeconds": 10,
+  "retryCount": 1,
+  "needHumanReview": false,
+  "idempotent": true,
+  "sideEffect": false
+}
+```
+
+Tool 类型：
+
+```text
+RETRIEVAL
+READ_DB
+RULE_CHECK
+FILE_GENERATE
+HTTP_CALL
+WRITE_DB
+EMAIL_SEND
+DELETE_ACTION
+HUMAN_REVIEW
+```
+
+风险等级：
+
+```text
+LOW
+MEDIUM
+HIGH
+CRITICAL
+```
+
+## 8. Agent Run 接口
+
+```text
+POST   /api/runs
+GET    /api/runs
+GET    /api/runs/{runId}
+POST   /api/runs/{runId}/pause
+POST   /api/runs/{runId}/resume
+POST   /api/runs/{runId}/cancel
+GET    /api/runs/{runId}/output
+GET    /api/runs/{runId}/events
+```
+
+创建运行任务请求：
+
+```json
+{
+  "agentId": 1,
+  "userTask": "帮我判断这家公司是否符合政策申报条件，并生成材料清单",
+  "input": {
+    "companyId": "company_001",
+    "fileIds": [1001, 1002]
+  }
+}
+```
+
+创建运行任务响应：
+
+```json
+{
+  "runId": "run_20260630_000001",
+  "status": "QUEUED"
+}
+```
+
+## 9. Trace 接口
+
+```text
+GET /api/runs/{runId}/trace
+GET /api/runs/{runId}/steps
+GET /api/runs/{runId}/tool-calls
+GET /api/runs/{runId}/states
+```
+
+Trace 响应示例：
+
+```json
+{
+  "runId": "run_001",
+  "spans": [
+    {
+      "spanId": "span_001",
+      "parentSpanId": null,
+      "spanType": "RUN",
+      "spanName": "Policy Agent Run",
+      "status": "SUCCESS",
+      "durationMs": 1024
+    }
+  ]
+}
+```
+
+## 10. 人工审核接口
+
+```text
+GET    /api/reviews/pending
+GET    /api/reviews/{id}
+POST   /api/reviews/{id}/approve
+POST   /api/reviews/{id}/reject
+POST   /api/reviews/{id}/modify-approve
+```
+
+审核通过请求：
+
+```json
+{
+  "comment": "确认可以执行"
+}
+```
+
+驳回请求：
+
+```json
+{
+  "comment": "缺少必要材料，不允许继续执行"
+}
+```
+
+修改后通过请求：
+
+```json
+{
+  "modifiedInput": {},
+  "comment": "已修正参数，允许继续执行"
+}
+```
+
+## 11. Eval 接口
+
+```text
+POST   /api/eval-datasets
+GET    /api/eval-datasets
+POST   /api/eval-cases
+POST   /api/evals/run
+POST   /api/evals/batch
+GET    /api/evals/{evalTaskId}
+GET    /api/evals/{evalTaskId}/report
+```
+
+创建评测任务请求：
+
+```json
+{
+  "datasetId": 1,
+  "agentId": 1,
+  "agentVersion": "v1.0.0"
+}
+```
+
+## 12. 文件接口
+
+```text
+POST   /api/files/upload
+GET    /api/files
+GET    /api/files/{id}
+POST   /api/files/{id}/parse
+POST   /api/files/{id}/index
+DELETE /api/files/{id}
+```
+
+上传文件：
+
+```text
+multipart/form-data
+file=<binary>
+```
+
+## 13. Runtime 内部接口
+
+Runtime 接口只供 agentflow-api 调用，不直接暴露给普通用户。
+
+```text
+POST /runtime/runs/{runId}/start
+POST /runtime/runs/{runId}/resume
+POST /runtime/runs/{runId}/cancel
+```
+
+启动 Run：
+
+```json
+{
+  "tenantId": "default",
+  "runId": "run_001"
+}
+```
+
+Runtime 返回：
+
+```json
+{
+  "runId": "run_001",
+  "status": "ACCEPTED",
+  "message": "runtime accepted"
+}
+```
+
+## 14. SSE 状态推送
+
+```text
+GET /api/runs/{runId}/events
+```
+
+事件示例：
+
+```json
+{
+  "runId": "run_001",
+  "status": "RUNNING",
+  "currentStepNo": 3,
+  "message": "正在执行条件匹配工具"
+}
+```
