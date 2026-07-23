@@ -4,6 +4,8 @@
 
 ### Changed
 
+- Docker Compose now exposes only Nginx; database, Redis, MinIO, API, Runtime, and Web services remain on the Docker network. Nginx host ports are configurable through `NGINX_HTTP_PORT` and `NGINX_HTTPS_PORT`.
+- Nginx now maps `/runtime/health` to the Runtime service health endpoint correctly.
 - Docker deployment now defaults to configurable China-accessible image mirror prefixes for base images and Compose service images.
 - `agentflow-api` Docker builds now use a Maven mirror configuration and verbose Maven output for easier server-side troubleshooting.
 - `agentflow-api` Maven compilation now targets Java 17 so Java record types compile correctly.
@@ -11,6 +13,8 @@
 
 ### Added
 
+- Tenant-scoped Agent Config CRUD with paged listing, controlled publish/disable/archive actions, and version lookup.
+- Agent configuration audit records, lifecycle validation, cross-tenant access blocking, and Agent API integration tests.
 - `agentflow-api` JWT authentication with `POST /api/auth/login` and `GET /api/auth/me`.
 - `user_account` table, default admin seed, BCrypt password storage, and test-only H2 auth schema.
 - Current user and tenant context foundation for future tenant-filtered APIs.

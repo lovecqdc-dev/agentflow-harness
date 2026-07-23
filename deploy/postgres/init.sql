@@ -46,6 +46,9 @@ CREATE TABLE IF NOT EXISTS agent_config (
     UNIQUE (tenant_id, agent_code, version)
 );
 
+-- Supports tenant-scoped Agent lists and lifecycle queries without scanning other tenants' records.
+CREATE INDEX IF NOT EXISTS idx_agent_config_tenant_status ON agent_config (tenant_id, status);
+
 CREATE TABLE IF NOT EXISTS tool_config (
     id BIGSERIAL PRIMARY KEY,
     tenant_id VARCHAR(64) NOT NULL,

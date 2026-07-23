@@ -66,6 +66,8 @@ Ubuntu 22.04 LTS
 # Base
 APP_ENV=prod
 APP_DOMAIN=localhost
+NGINX_HTTP_PORT=80
+NGINX_HTTPS_PORT=443
 
 # PostgreSQL
 POSTGRES_DB=agentflow
@@ -112,17 +114,17 @@ docker ps
 健康检查：
 
 ```bash
-curl http://localhost:8080/api/health
-curl http://localhost:8000/health
+curl http://localhost:${NGINX_HTTP_PORT:-80}/api/health
+curl http://localhost:${NGINX_HTTP_PORT:-80}/runtime/health
 ```
 
 访问地址：
 
 ```text
-前端：http://localhost:3000
-API：http://localhost:8080/api/health
-Runtime：http://localhost:8000/health
-MinIO Console：http://localhost:9001
+前端：http://localhost:${NGINX_HTTP_PORT:-80}
+API：http://localhost:${NGINX_HTTP_PORT:-80}/api/health
+Runtime：http://localhost:${NGINX_HTTP_PORT:-80}/runtime/health
+MinIO Console：默认不对宿主机暴露
 Nginx：http://localhost
 ```
 
@@ -160,7 +162,7 @@ server {
     }
 
     location /runtime/ {
-        proxy_pass http://agentflow-runtime:8000/runtime/;
+        proxy_pass http://agentflow-runtime:8000/;
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
     }
@@ -198,13 +200,13 @@ HTTPS 配置后：
 | 服务 | 内部端口 | 是否公网暴露 |
 |---|---|---|
 | Nginx | 80 / 443 | 是 |
-| agentflow-web | 80 | 否 |
-| agentflow-api | 8080 | 否 |
-| agentflow-runtime | 8000 | 否 |
-| PostgreSQL | 5432 | 否 |
-| Redis | 6379 | 否 |
-| MinIO API | 9000 | 视情况 |
-| MinIO Console | 9001 | 不建议公网 |
+| agentflow-web | 80 | 仅 Docker 内网 |
+| agentflow-api | 8080 | 仅 Docker 内网 |
+| agentflow-runtime | 8000 | 仅 Docker 内网 |
+| PostgreSQL | 5432 | 仅 Docker 内网 |
+| Redis | 6379 | 仅 Docker 内网 |
+| MinIO API | 9000 | 仅 Docker 内网 |
+| MinIO Console | 9001 | 仅 Docker 内网 |
 
 ## 10. 备份策略
 

@@ -18,6 +18,24 @@ public class GlobalExceptionHandler {
     }
 
     /**
+     * Converts business validation failures into the documented validation response contract.
+     */
+    @ExceptionHandler(ValidationException.class)
+    @ResponseStatus(HttpStatus.BAD_REQUEST)
+    public ApiResponse<Void> handleBusinessValidation(ValidationException ex) {
+        return ApiResponse.error("VALIDATION_ERROR", ex.getMessage());
+    }
+
+    /**
+     * Converts tenant-scoped missing resources into the documented not-found response contract.
+     */
+    @ExceptionHandler(ResourceNotFoundException.class)
+    @ResponseStatus(HttpStatus.NOT_FOUND)
+    public ApiResponse<Void> handleNotFound(ResourceNotFoundException ex) {
+        return ApiResponse.error("NOT_FOUND", ex.getMessage());
+    }
+
+    /**
      * Converts authentication failures into a unified unauthorized response.
      */
     @ExceptionHandler(UnauthorizedException.class)

@@ -66,10 +66,10 @@ DOCKERHUB_MINIO_PREFIX=docker.m.daocloud.io/minio
 
 访问：
 
-- 前端：http://localhost:3000
-- API 健康检查：http://localhost:8080/api/health
-- Runtime 健康检查：http://localhost:8000/health
-- MinIO Console：http://localhost:9001
+- 前端：http://localhost:${NGINX_HTTP_PORT:-80}
+- API 健康检查：http://localhost:${NGINX_HTTP_PORT:-80}/api/health
+- Runtime 健康检查：http://localhost:${NGINX_HTTP_PORT:-80}/runtime/health
+- MinIO Console：默认不对宿主机暴露
 
 ## 开发检查
 

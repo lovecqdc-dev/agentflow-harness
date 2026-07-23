@@ -19,6 +19,7 @@ Phase 2: Backend foundation.
 - Fixed `agentflow-api` Maven compiler release to Java 17 for container builds.
 - Updated API check script to fall back to a Maven JDK 17 Docker image when host `JAVA_HOME` is not Java 17.
 - Implemented `agentflow-api` JWT authentication, current user context, tenant context foundation, and login audit records.
+- Implemented tenant-scoped Agent Config CRUD, controlled Agent lifecycle actions, and Agent configuration audit records.
 
 ## In Progress
 
@@ -26,7 +27,6 @@ Phase 2: Backend foundation.
 
 ## Not Started
 
-- Agent configuration CRUD.
 - Tool configuration CRUD.
 - Agent Run creation and queueing.
 - Planner.

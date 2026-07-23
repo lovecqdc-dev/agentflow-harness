@@ -15,8 +15,8 @@
 
 - [x] Implement user table and JWT authentication.
 - [x] Implement unified tenant context.
-- [ ] Implement audit log service.
-- [ ] Implement Agent Config CRUD.
+- [x] Implement audit log service.
+- [x] Implement Agent Config CRUD.
 - [ ] Implement Tool Config CRUD.
 - [ ] Implement Agent-Tool relation management.
 - [ ] Implement Output Schema management.

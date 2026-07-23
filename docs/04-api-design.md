@@ -170,8 +170,6 @@ GET    /api/agents/{id}/versions
   "systemPrompt": "你是一个企业政策申报分析助手，必须基于工具结果和引用证据给出判断。",
   "modelProvider": "deepseek",
   "modelName": "deepseek-chat",
-  "toolIds": [1, 2, 3],
-  "outputSchemaId": 1,
   "memoryEnabled": true,
   "humanReviewEnabled": true,
   "maxSteps": 8
@@ -187,6 +185,28 @@ PUBLISHED
 DISABLED
 ARCHIVED
 ```
+
+当前已实现：创建、分页列表、详情、更新、发布、停用、归档和版本查询。所有接口都要求 Bearer JWT，`tenantId` 从 JWT 当前用户上下文取得，客户端不得传入该字段。
+
+列表接口支持 `page`（默认 `0`）和 `size`（默认 `20`，最大 `100`），返回：
+
+```json
+{
+  "code": "0",
+  "message": "success",
+  "data": {
+    "items": [],
+    "page": 0,
+    "size": 20,
+    "total": 0
+  },
+  "traceId": null
+}
+```
+
+创建时固定为 `DRAFT` 和版本 `1.0.0`。更新请求不接受 `agentCode` 或 `status`，仅允许修改 `DRAFT`、`DISABLED` 的配置；已发布版本不可直接修改。当前允许 `DRAFT` 或 `DISABLED` 发布、`PUBLISHED` 停用、未归档版本归档。跨租户 ID 一律返回 `NOT_FOUND`，并写失败审计记录。
+
+`toolIds`、`outputSchemaId`、新版本创建和 `TESTING` 状态流转不属于当前 Agent Config CRUD 范围，分别由后续 Agent-Tool 绑定、Output Schema 和 Agent Run 链路任务实现。
 
 ## 7. Tool 配置接口
 

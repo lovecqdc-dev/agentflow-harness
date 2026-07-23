@@ -89,7 +89,14 @@ CREATE TABLE IF NOT EXISTS agent_config (
     updated_at TIMESTAMP DEFAULT NOW(),
     UNIQUE (tenant_id, agent_code, version)
 );
+
+CREATE INDEX IF NOT EXISTS idx_agent_config_tenant_status
+ON agent_config (tenant_id, status);
 ```
+
+当前 Agent 配置接口只管理配置本身。`output_schema_id` 和 Agent-Tool 关系由后续独立任务管理，创建或更新请求不接受 `outputSchemaId`、`toolIds` 或客户端传入的 `tenantId`。`tenant_id` 必须从当前认证上下文取得。
+
+当前版本策略：创建时写入 `1.0.0`；本阶段保留版本字段和版本查询接口，但不创建新版本。发布后的配置不可直接修改，需先停用；完整版本演进将在 Agent Run 链路稳定后实现。
 
 ## 5. tool_config
 
