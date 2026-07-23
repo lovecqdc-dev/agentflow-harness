@@ -2,7 +2,7 @@
 
 ## Current Phase
 
-Phase 1: Enterprise self-hosted MVP skeleton.
+Phase 2: Backend foundation.
 
 ## Completed
 
@@ -17,6 +17,8 @@ Phase 1: Enterprise self-hosted MVP skeleton.
 - Added configurable Docker Hub mirror prefixes for Docker Compose deployment.
 - Added a Maven mirror configuration for containerized `agentflow-api` builds.
 - Fixed `agentflow-api` Maven compiler release to Java 17 for container builds.
+- Updated API check script to fall back to a Maven JDK 17 Docker image when host `JAVA_HOME` is not Java 17.
+- Implemented `agentflow-api` JWT authentication, current user context, tenant context foundation, and login audit records.
 
 ## In Progress
 
@@ -24,7 +26,6 @@ Phase 1: Enterprise self-hosted MVP skeleton.
 
 ## Not Started
 
-- JWT authentication.
 - Agent configuration CRUD.
 - Tool configuration CRUD.
 - Agent Run creation and queueing.
@@ -38,7 +39,7 @@ Phase 1: Enterprise self-hosted MVP skeleton.
 - Eval Harness.
 - Human Review.
 - Memory Guard.
-- RBAC and tenant isolation.
+- Full RBAC and tenant isolation.
 
 ## Current Architecture
 

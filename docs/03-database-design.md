@@ -15,6 +15,7 @@
 
 | 表名 | 说明 |
 |---|---|
+| user_account | 用户账号 |
 | agent_config | Agent 配置 |
 | tool_config | 工具配置 |
 | agent_tool_relation | Agent 与 Tool 绑定关系 |
@@ -31,7 +32,39 @@
 | memory_record | 记忆记录 |
 | audit_log | 审计日志 |
 
-## 3. agent_config
+## 3. user_account
+
+```sql
+CREATE TABLE IF NOT EXISTS user_account (
+    id BIGSERIAL PRIMARY KEY,
+    tenant_id VARCHAR(64) NOT NULL,
+    user_id VARCHAR(64) NOT NULL,
+    username VARCHAR(128) NOT NULL,
+    password_hash VARCHAR(255) NOT NULL,
+    roles JSONB NOT NULL,
+    status VARCHAR(32) NOT NULL,
+    created_at TIMESTAMP DEFAULT NOW(),
+    updated_at TIMESTAMP DEFAULT NOW(),
+    UNIQUE (tenant_id, username),
+    UNIQUE (user_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_user_account_tenant_username
+ON user_account (tenant_id, username);
+```
+
+默认初始化账号：
+
+```text
+username: admin
+password: Admin@123456
+tenant_id: default
+roles: ["SYSTEM_ADMIN"]
+```
+
+密码必须使用 BCrypt 哈希存储，不允许明文入库。
+
+## 4. agent_config
 
 ```sql
 CREATE TABLE IF NOT EXISTS agent_config (
@@ -58,7 +91,7 @@ CREATE TABLE IF NOT EXISTS agent_config (
 );
 ```
 
-## 4. tool_config
+## 5. tool_config
 
 ```sql
 CREATE TABLE IF NOT EXISTS tool_config (
@@ -84,7 +117,7 @@ CREATE TABLE IF NOT EXISTS tool_config (
 );
 ```
 
-## 5. agent_tool_relation
+## 6. agent_tool_relation
 
 ```sql
 CREATE TABLE IF NOT EXISTS agent_tool_relation (
@@ -97,7 +130,7 @@ CREATE TABLE IF NOT EXISTS agent_tool_relation (
 );
 ```
 
-## 6. agent_run
+## 7. agent_run
 
 ```sql
 CREATE TABLE IF NOT EXISTS agent_run (
@@ -129,7 +162,7 @@ CREATE INDEX IF NOT EXISTS idx_agent_run_run_id
 ON agent_run (run_id);
 ```
 
-## 7. agent_step
+## 8. agent_step
 
 ```sql
 CREATE TABLE IF NOT EXISTS agent_step (
@@ -151,7 +184,7 @@ CREATE TABLE IF NOT EXISTS agent_step (
 );
 ```
 
-## 8. tool_call_log
+## 9. tool_call_log
 
 ```sql
 CREATE TABLE IF NOT EXISTS tool_call_log (
@@ -176,7 +209,7 @@ CREATE INDEX IF NOT EXISTS idx_tool_call_log_run
 ON tool_call_log (run_id);
 ```
 
-## 9. agent_state_snapshot
+## 10. agent_state_snapshot
 
 ```sql
 CREATE TABLE IF NOT EXISTS agent_state_snapshot (
@@ -193,7 +226,7 @@ CREATE INDEX IF NOT EXISTS idx_agent_state_snapshot_run
 ON agent_state_snapshot (run_id);
 ```
 
-## 10. trace_span
+## 11. trace_span
 
 ```sql
 CREATE TABLE IF NOT EXISTS trace_span (
@@ -217,7 +250,7 @@ CREATE INDEX IF NOT EXISTS idx_trace_span_run
 ON trace_span (run_id);
 ```
 
-## 11. human_review
+## 12. human_review
 
 ```sql
 CREATE TABLE IF NOT EXISTS human_review (
@@ -237,7 +270,7 @@ CREATE TABLE IF NOT EXISTS human_review (
 );
 ```
 
-## 12. eval_dataset
+## 13. eval_dataset
 
 ```sql
 CREATE TABLE IF NOT EXISTS eval_dataset (
@@ -252,7 +285,7 @@ CREATE TABLE IF NOT EXISTS eval_dataset (
 );
 ```
 
-## 13. eval_case
+## 14. eval_case
 
 ```sql
 CREATE TABLE IF NOT EXISTS eval_case (
@@ -270,7 +303,7 @@ CREATE TABLE IF NOT EXISTS eval_case (
 );
 ```
 
-## 14. eval_task
+## 15. eval_task
 
 ```sql
 CREATE TABLE IF NOT EXISTS eval_task (
@@ -289,7 +322,7 @@ CREATE TABLE IF NOT EXISTS eval_task (
 );
 ```
 
-## 15. eval_result
+## 16. eval_result
 
 ```sql
 CREATE TABLE IF NOT EXISTS eval_result (
@@ -310,7 +343,7 @@ CREATE TABLE IF NOT EXISTS eval_result (
 );
 ```
 
-## 16. memory_record
+## 17. memory_record
 
 ```sql
 CREATE TABLE IF NOT EXISTS memory_record (
@@ -331,7 +364,7 @@ CREATE TABLE IF NOT EXISTS memory_record (
 );
 ```
 
-## 17. audit_log
+## 18. audit_log
 
 ```sql
 CREATE TABLE IF NOT EXISTS audit_log (
@@ -353,19 +386,18 @@ CREATE INDEX IF NOT EXISTS idx_audit_log_tenant_created
 ON audit_log (tenant_id, created_at);
 ```
 
-## 18. 后续可新增表
+## 19. 后续可新增表
 
 后续版本可新增：
 
-1. user_account；
-2. role；
-3. permission；
-4. user_role_relation；
-5. tenant；
-6. output_schema；
-7. prompt_version；
-8. model_config；
-9. file_object；
-10. document_chunk；
-11. report_file；
-12. system_config。
+1. role；
+2. permission；
+3. user_role_relation；
+4. tenant；
+5. output_schema；
+6. prompt_version；
+7. model_config；
+8. file_object；
+9. document_chunk；
+10. report_file；
+11. system_config。

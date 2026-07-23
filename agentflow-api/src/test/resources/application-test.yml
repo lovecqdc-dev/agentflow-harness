@@ -1,0 +1,16 @@
+# Test profile isolates authentication tests from local PostgreSQL and requires an explicit non-production JWT secret.
+spring:
+  datasource:
+    url: jdbc:h2:mem:agentflow;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1
+    username: sa
+    password:
+    driver-class-name: org.h2.Driver
+  sql:
+    init:
+      mode: always
+
+agentflow:
+  security:
+    jwt:
+      secret: test_jwt_secret_must_be_at_least_32_bytes
+      expire-minutes: 60

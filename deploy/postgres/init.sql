@@ -1,5 +1,28 @@
 CREATE EXTENSION IF NOT EXISTS vector;
 
+-- User accounts are tenant-scoped and store only BCrypt password hashes for API authentication.
+CREATE TABLE IF NOT EXISTS user_account (
+    id BIGSERIAL PRIMARY KEY,
+    tenant_id VARCHAR(64) NOT NULL,
+    user_id VARCHAR(64) NOT NULL,
+    username VARCHAR(128) NOT NULL,
+    password_hash VARCHAR(255) NOT NULL,
+    roles JSONB NOT NULL,
+    status VARCHAR(32) NOT NULL,
+    created_at TIMESTAMP DEFAULT NOW(),
+    updated_at TIMESTAMP DEFAULT NOW(),
+    UNIQUE (tenant_id, username),
+    UNIQUE (user_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_user_account_tenant_username ON user_account (tenant_id, username);
+
+INSERT INTO user_account
+(tenant_id, user_id, username, password_hash, roles, status)
+VALUES
+('default', 'u001', 'admin', '$2a$10$YjVMvr8FKCSXBonMDcekoOJm28/AveNFHTfleYzWS/lBSkJkBmefC', '["SYSTEM_ADMIN"]'::jsonb, 'ACTIVE')
+ON CONFLICT (tenant_id, username) DO NOTHING;
+
 CREATE TABLE IF NOT EXISTS agent_config (
     id BIGSERIAL PRIMARY KEY,
     tenant_id VARCHAR(64) NOT NULL,

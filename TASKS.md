@@ -13,8 +13,8 @@
 
 ## Phase 2: Backend Foundation
 
-- [ ] Implement user table and JWT authentication.
-- [ ] Implement unified tenant context.
+- [x] Implement user table and JWT authentication.
+- [x] Implement unified tenant context.
 - [ ] Implement audit log service.
 - [ ] Implement Agent Config CRUD.
 - [ ] Implement Tool Config CRUD.
@@ -36,4 +36,4 @@
 
 ## Suggested Next Codex Task
 
-Implement JWT authentication and current-user context in `agentflow-api`.
+Implement Agent Config CRUD in `agentflow-api` with tenant filtering and audit records.

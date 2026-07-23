@@ -20,3 +20,10 @@ management:
     web:
       exposure:
         include: health,info
+
+# JWT secrets are read from environment/configuration; production must override JWT_SECRET.
+agentflow:
+  security:
+    jwt:
+      secret: ${JWT_SECRET:}
+      expire-minutes: ${JWT_EXPIRE_MINUTES:1440}

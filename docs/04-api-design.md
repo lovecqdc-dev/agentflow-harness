@@ -83,6 +83,15 @@ GET  /api/auth/me
 POST /api/auth/logout
 ```
 
+当前已实现：
+
+```text
+POST /api/auth/login
+GET  /api/auth/me
+```
+
+`POST /api/auth/logout` 预留，尚未实现。除 `/api/health`、`/actuator/**`、`/api/auth/login` 外，`/api/**` 默认需要 Bearer JWT。
+
 登录请求：
 
 ```json
@@ -96,13 +105,45 @@ POST /api/auth/logout
 
 ```json
 {
-  "token": "jwt_token",
-  "user": {
+  "code": "0",
+  "message": "success",
+  "data": {
+    "token": "jwt_token",
+    "user": {
+      "userId": "u001",
+      "username": "admin",
+      "tenantId": "default",
+      "roles": ["SYSTEM_ADMIN"]
+    }
+  },
+  "traceId": null
+}
+```
+
+当前用户响应：
+
+```json
+{
+  "code": "0",
+  "message": "success",
+  "data": {
     "userId": "u001",
     "username": "admin",
     "tenantId": "default",
     "roles": ["SYSTEM_ADMIN"]
-  }
+  },
+  "traceId": null
+}
+```
+
+认证失败响应：
+
+```json
+{
+  "code": "UNAUTHORIZED",
+  "message": "Invalid username or password.",
+  "data": null,
+  "traceId": null
 }
 ```
 

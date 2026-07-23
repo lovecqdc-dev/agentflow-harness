@@ -1,4 +1,3 @@
-# AI-GENERATED-BEGIN
 # Image prefixes default to a China-accessible Docker Hub mirror and can be overridden from .env.
 services:
   postgres:
@@ -121,4 +120,3 @@ services:
     ports:
       - "80:80"
       - "443:443"
-# AI-GENERATED-END

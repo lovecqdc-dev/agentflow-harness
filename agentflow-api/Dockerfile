@@ -1,4 +1,3 @@
-# AI-GENERATED-BEGIN
 # Default to a China-accessible Docker Hub mirror; override this build arg for a private registry.
 ARG DOCKERHUB_LIBRARY_PREFIX=docker.m.daocloud.io/library
 
@@ -15,4 +14,3 @@ WORKDIR /app
 COPY --from=build /app/target/agentflow-api-0.1.0.jar app.jar
 EXPOSE 8080
 ENTRYPOINT ["java", "-jar", "app.jar"]
-# AI-GENERATED-END

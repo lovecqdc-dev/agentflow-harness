@@ -1,4 +1,3 @@
-<!-- AI-GENERATED-BEGIN -->
 <!-- Use a China-accessible Maven mirror during container builds to avoid Maven Central timeouts on servers. -->
 <settings xmlns="http://maven.apache.org/SETTINGS/1.0.0"
           xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
@@ -12,4 +11,3 @@
         </mirror>
     </mirrors>
 </settings>
-<!-- AI-GENERATED-END -->

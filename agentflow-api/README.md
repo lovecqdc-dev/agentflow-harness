@@ -8,10 +8,12 @@ Current scope:
 - Unified response format
 - Global exception handler
 - PostgreSQL and Redis configuration placeholders
+- JWT login and current-user endpoint
+- Current user and tenant context foundation
+- Login-related audit records
 
 Next tasks:
 
-- JWT authentication
 - Agent Config CRUD
 - Tool Config CRUD
-- Audit service
+- Full audit log service coverage for business operations
