@@ -6,7 +6,7 @@
 
 - Docker Compose now exposes only Nginx; database, Redis, MinIO, API, Runtime, and Web services remain on the Docker network. Nginx host ports are configurable through `NGINX_HTTP_PORT` and `NGINX_HTTPS_PORT`.
 - Nginx now maps `/runtime/health` to the Runtime service health endpoint correctly.
-- Runtime image builds now use longer pip download timeouts and retries for self-hosted server networks.
+- Runtime image builds now use longer pip download timeouts, retries, and a configurable PyPI mirror for self-hosted server networks.
 - Docker deployment now defaults to configurable China-accessible image mirror prefixes for base images and Compose service images.
 - `agentflow-api` Docker builds now use a Maven mirror configuration and verbose Maven output for easier server-side troubleshooting.
 - `agentflow-api` Maven compilation now targets Java 17 so Java record types compile correctly.

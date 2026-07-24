@@ -62,6 +62,7 @@ services:
       context: ../agentflow-runtime
       args:
         DOCKERHUB_LIBRARY_PREFIX: ${DOCKERHUB_LIBRARY_PREFIX:-docker.m.daocloud.io/library}
+        PIP_INDEX_URL: ${PIP_INDEX_URL:-https://pypi.tuna.tsinghua.edu.cn/simple}
     container_name: agentflow-runtime
     restart: always
     depends_on:

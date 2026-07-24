@@ -66,6 +66,7 @@ Ubuntu 22.04 LTS
 # Base
 APP_ENV=prod
 APP_DOMAIN=localhost
+PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple
 NGINX_HTTP_PORT=80
 NGINX_HTTPS_PORT=443
 
