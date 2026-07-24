@@ -4,6 +4,7 @@ import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.Size;
 
 /**
@@ -16,6 +17,7 @@ public record CreateAgentRequest(
         @NotBlank @Size(max = 20000) String systemPrompt,
         @NotBlank @Size(max = 64) String modelProvider,
         @NotBlank @Size(max = 128) String modelName,
+        @Positive Long outputSchemaId,
         Boolean memoryEnabled,
         Boolean humanReviewEnabled,
         @Min(1) @Max(100) Integer maxSteps

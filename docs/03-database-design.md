@@ -16,6 +16,7 @@
 | 表名 | 说明 |
 |---|---|
 | user_account | 用户账号 |
+| output_schema | 可复用结构化输出契约 |
 | agent_config | Agent 配置 |
 | tool_config | 工具配置 |
 | agent_tool_relation | Agent 与 Tool 绑定关系 |
@@ -94,7 +95,7 @@ CREATE INDEX IF NOT EXISTS idx_agent_config_tenant_status
 ON agent_config (tenant_id, status);
 ```
 
-当前 Agent 配置接口只管理配置本身。`output_schema_id` 和 Agent-Tool 关系由后续独立任务管理，创建或更新请求不接受 `outputSchemaId`、`toolIds` 或客户端传入的 `tenantId`。`tenant_id` 必须从当前认证上下文取得。
+当前 Agent 配置接口可选接受 `outputSchemaId`，并且只允许引用当前租户中启用的 `output_schema` 记录。Agent-Tool 关系由独立接口管理，创建或更新请求不接受 `toolIds` 或客户端传入的 `tenantId`。`tenant_id` 必须从当前认证上下文取得。
 
 当前版本策略：创建时写入 `1.0.0`；本阶段保留版本字段和版本查询接口，但不创建新版本。发布后的配置不可直接修改，需先停用；完整版本演进将在 Agent Run 链路稳定后实现。
 
@@ -149,7 +150,30 @@ ON agent_tool_relation (tenant_id, agent_id, enabled);
 
 关系记录由 Agent 和 Tool 的当前认证租户共同约束，不接受客户端 `tenant_id`。绑定只允许 DRAFT 或 DISABLED Agent 使用启用的 Tool；关系使用 `enabled` 逻辑停用，保留历史以支持审计和后续运行快照。
 
-## 7. agent_run
+## 7. output_schema
+
+```sql
+CREATE TABLE IF NOT EXISTS output_schema (
+    id BIGSERIAL PRIMARY KEY,
+    tenant_id VARCHAR(64) NOT NULL,
+    schema_code VARCHAR(128) NOT NULL,
+    schema_name VARCHAR(255) NOT NULL,
+    description TEXT,
+    schema_json JSONB NOT NULL,
+    enabled BOOLEAN DEFAULT TRUE,
+    version VARCHAR(32) NOT NULL,
+    created_at TIMESTAMP DEFAULT NOW(),
+    updated_at TIMESTAMP DEFAULT NOW(),
+    UNIQUE (tenant_id, schema_code, version)
+);
+
+CREATE INDEX IF NOT EXISTS idx_output_schema_tenant_enabled
+ON output_schema (tenant_id, enabled);
+```
+
+Output Schema 是租户级的最终输出结构契约。当前阶段管理 JSON 对象形式的契约及其启用状态；已停用记录不可更新，但会保留给既有 Agent 引用与审计查询。`agent_config.output_schema_id` 是可空引用，创建和更新 Agent 时只接受同租户、启用的 Schema。实际 Agent 输出校验仍由后续 Runtime Structured Output 链路负责。
+
+## 8. agent_run
 
 ```sql
 CREATE TABLE IF NOT EXISTS agent_run (
@@ -181,7 +205,7 @@ CREATE INDEX IF NOT EXISTS idx_agent_run_run_id
 ON agent_run (run_id);
 ```
 
-## 8. agent_step
+## 9. agent_step
 
 ```sql
 CREATE TABLE IF NOT EXISTS agent_step (
@@ -203,7 +227,7 @@ CREATE TABLE IF NOT EXISTS agent_step (
 );
 ```
 
-## 9. tool_call_log
+## 10. tool_call_log
 
 ```sql
 CREATE TABLE IF NOT EXISTS tool_call_log (
@@ -228,7 +252,7 @@ CREATE INDEX IF NOT EXISTS idx_tool_call_log_run
 ON tool_call_log (run_id);
 ```
 
-## 10. agent_state_snapshot
+## 11. agent_state_snapshot
 
 ```sql
 CREATE TABLE IF NOT EXISTS agent_state_snapshot (
@@ -245,7 +269,7 @@ CREATE INDEX IF NOT EXISTS idx_agent_state_snapshot_run
 ON agent_state_snapshot (run_id);
 ```
 
-## 11. trace_span
+## 12. trace_span
 
 ```sql
 CREATE TABLE IF NOT EXISTS trace_span (
@@ -269,7 +293,7 @@ CREATE INDEX IF NOT EXISTS idx_trace_span_run
 ON trace_span (run_id);
 ```
 
-## 12. human_review
+## 13. human_review
 
 ```sql
 CREATE TABLE IF NOT EXISTS human_review (
@@ -289,7 +313,7 @@ CREATE TABLE IF NOT EXISTS human_review (
 );
 ```
 
-## 13. eval_dataset
+## 14. eval_dataset
 
 ```sql
 CREATE TABLE IF NOT EXISTS eval_dataset (
@@ -304,7 +328,7 @@ CREATE TABLE IF NOT EXISTS eval_dataset (
 );
 ```
 
-## 14. eval_case
+## 15. eval_case
 
 ```sql
 CREATE TABLE IF NOT EXISTS eval_case (
@@ -322,7 +346,7 @@ CREATE TABLE IF NOT EXISTS eval_case (
 );
 ```
 
-## 15. eval_task
+## 16. eval_task
 
 ```sql
 CREATE TABLE IF NOT EXISTS eval_task (
@@ -341,7 +365,7 @@ CREATE TABLE IF NOT EXISTS eval_task (
 );
 ```
 
-## 16. eval_result
+## 17. eval_result
 
 ```sql
 CREATE TABLE IF NOT EXISTS eval_result (
@@ -362,7 +386,7 @@ CREATE TABLE IF NOT EXISTS eval_result (
 );
 ```
 
-## 17. memory_record
+## 18. memory_record
 
 ```sql
 CREATE TABLE IF NOT EXISTS memory_record (
@@ -383,7 +407,7 @@ CREATE TABLE IF NOT EXISTS memory_record (
 );
 ```
 
-## 18. audit_log
+## 19. audit_log
 
 ```sql
 CREATE TABLE IF NOT EXISTS audit_log (
@@ -405,7 +429,7 @@ CREATE INDEX IF NOT EXISTS idx_audit_log_tenant_created
 ON audit_log (tenant_id, created_at);
 ```
 
-## 19. 后续可新增表
+## 20. 后续可新增表
 
 后续版本可新增：
 
@@ -413,10 +437,9 @@ ON audit_log (tenant_id, created_at);
 2. permission；
 3. user_role_relation；
 4. tenant；
-5. output_schema；
-6. prompt_version；
-7. model_config；
-8. file_object；
-9. document_chunk；
-10. report_file；
-11. system_config。
+5. prompt_version；
+6. model_config；
+7. file_object；
+8. document_chunk；
+9. report_file；
+10. system_config。

@@ -23,6 +23,24 @@ VALUES
 ('default', 'u001', 'admin', '$2a$10$YjVMvr8FKCSXBonMDcekoOJm28/AveNFHTfleYzWS/lBSkJkBmefC', '["SYSTEM_ADMIN"]'::jsonb, 'ACTIVE')
 ON CONFLICT (tenant_id, username) DO NOTHING;
 
+-- Reusable output contracts are tenant-owned so an Agent cannot select a schema from another tenant.
+CREATE TABLE IF NOT EXISTS output_schema (
+    id BIGSERIAL PRIMARY KEY,
+    tenant_id VARCHAR(64) NOT NULL,
+    schema_code VARCHAR(128) NOT NULL,
+    schema_name VARCHAR(255) NOT NULL,
+    description TEXT,
+    schema_json JSONB NOT NULL,
+    enabled BOOLEAN DEFAULT TRUE,
+    version VARCHAR(32) NOT NULL,
+    created_at TIMESTAMP DEFAULT NOW(),
+    updated_at TIMESTAMP DEFAULT NOW(),
+    UNIQUE (tenant_id, schema_code, version)
+);
+
+-- Supports the tenant-filtered schema list and enabled-state lookup performed before Agent configuration writes.
+CREATE INDEX IF NOT EXISTS idx_output_schema_tenant_enabled ON output_schema (tenant_id, enabled);
+
 CREATE TABLE IF NOT EXISTS agent_config (
     id BIGSERIAL PRIMARY KEY,
     tenant_id VARCHAR(64) NOT NULL,

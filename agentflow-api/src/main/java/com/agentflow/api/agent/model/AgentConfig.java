@@ -16,6 +16,7 @@ public record AgentConfig(
         String systemPrompt,
         String modelProvider,
         String modelName,
+        Long outputSchemaId,
         boolean memoryEnabled,
         boolean humanReviewEnabled,
         int maxSteps,

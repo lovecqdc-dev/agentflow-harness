@@ -12,6 +12,7 @@ import com.agentflow.api.common.ValidationException;
 import com.agentflow.api.context.CurrentUser;
 import com.agentflow.api.context.TenantContext;
 import com.agentflow.api.context.UserContext;
+import com.agentflow.api.outputschema.OutputSchemaService;
 import org.springframework.stereotype.Service;
 
 import java.util.List;
@@ -27,10 +28,13 @@ public class AgentService {
 
     private final AgentConfigRepository agentConfigRepository;
     private final AuditLogService auditLogService;
+    private final OutputSchemaService outputSchemaService;
 
-    public AgentService(AgentConfigRepository agentConfigRepository, AuditLogService auditLogService) {
+    public AgentService(AgentConfigRepository agentConfigRepository, AuditLogService auditLogService,
+                        OutputSchemaService outputSchemaService) {
         this.agentConfigRepository = agentConfigRepository;
         this.auditLogService = auditLogService;
+        this.outputSchemaService = outputSchemaService;
     }
 
     /**
@@ -45,7 +49,8 @@ public class AgentService {
                     Map.of("agentCode", request.agentCode(), "version", INITIAL_VERSION), "FAILED", "LOW");
             throw new ValidationException("Agent code already exists for version " + INITIAL_VERSION + ".");
         }
-        AgentConfig agent = agentConfigRepository.create(tenantId, currentUser.userId(), request);
+        Long outputSchemaId = requireEnabledOutputSchemaId(request.outputSchemaId());
+        AgentConfig agent = agentConfigRepository.create(tenantId, currentUser.userId(), request, outputSchemaId);
         recordSuccess(currentUser, "agent.create", agent, Map.of("agentCode", agent.agentCode(), "version", agent.version()));
         return AgentResponse.from(agent);
     }
@@ -80,7 +85,8 @@ public class AgentService {
                     String.valueOf(id), Map.of("status", agent.status().name()), "FAILED", "LOW");
             throw new ValidationException("Only DRAFT or DISABLED Agents can be updated.");
         }
-        agentConfigRepository.update(TenantContext.requireTenantId(), id, currentUser.userId(), request);
+        Long outputSchemaId = requireEnabledOutputSchemaId(request.outputSchemaId());
+        agentConfigRepository.update(TenantContext.requireTenantId(), id, currentUser.userId(), request, outputSchemaId);
         AgentConfig updated = requireAgent(id, "agent.update");
         recordSuccess(currentUser, "agent.update", updated, Map.of("agentCode", updated.agentCode(), "version", updated.version()));
         return AgentResponse.from(updated);
@@ -135,6 +141,15 @@ public class AgentService {
         AgentConfig updated = requireAgent(id, action);
         recordSuccess(currentUser, action, updated, Map.of("agentCode", updated.agentCode(), "status", updated.status().name()));
         return AgentResponse.from(updated);
+    }
+
+    /**
+     * Verifies optional schema references before they are stored with an Agent. The schema service applies
+     * the tenant predicate and records a failed audit event when the supplied identifier is foreign, absent,
+     * or disabled; an omitted reference deliberately keeps the Agent's contract optional at this stage.
+     */
+    private Long requireEnabledOutputSchemaId(Long outputSchemaId) {
+        return outputSchemaId == null ? null : outputSchemaService.requireEnabledForCurrentTenant(outputSchemaId).id();
     }
 
     /**

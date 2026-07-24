@@ -35,7 +35,7 @@ public class AgentConfigRepository {
     /**
      * Creates the initial immutable Agent identity as version 1.0.0 in DRAFT state.
      */
-    public AgentConfig create(String tenantId, String userId, CreateAgentRequest request) {
+    public AgentConfig create(String tenantId, String userId, CreateAgentRequest request, Long outputSchemaId) {
         // Supplying timestamps explicitly keeps JDBC inserts deterministic across PostgreSQL and the H2 test dialect.
         Timestamp now = Timestamp.valueOf(LocalDateTime.now());
         Map<String, Object> values = new HashMap<>();
@@ -46,6 +46,8 @@ public class AgentConfigRepository {
         values.put("system_prompt", request.systemPrompt());
         values.put("model_provider", request.modelProvider());
         values.put("model_name", request.modelName());
+        // The foreign key is intentionally optional so Agents without a structured output contract remain valid.
+        values.put("output_schema_id", outputSchemaId);
         values.put("memory_enabled", request.memoryEnabledOrDefault());
         values.put("human_review_enabled", request.humanReviewEnabledOrDefault());
         values.put("max_steps", request.maxStepsOrDefault());
@@ -66,7 +68,7 @@ public class AgentConfigRepository {
         return jdbcTemplate.query(
                 """
                 SELECT id, tenant_id, agent_code, agent_name, description, system_prompt,
-                       model_provider, model_name, memory_enabled, human_review_enabled,
+                       model_provider, model_name, output_schema_id, memory_enabled, human_review_enabled,
                        max_steps, status, version, created_by, created_at, updated_by, updated_at
                 FROM agent_config
                 WHERE tenant_id = ?
@@ -97,7 +99,7 @@ public class AgentConfigRepository {
         List<AgentConfig> agents = jdbcTemplate.query(
                 """
                 SELECT id, tenant_id, agent_code, agent_name, description, system_prompt,
-                       model_provider, model_name, memory_enabled, human_review_enabled,
+                       model_provider, model_name, output_schema_id, memory_enabled, human_review_enabled,
                        max_steps, status, version, created_by, created_at, updated_by, updated_at
                 FROM agent_config
                 WHERE tenant_id = ? AND id = ?
@@ -127,17 +129,17 @@ public class AgentConfigRepository {
     /**
      * Updates the mutable settings of an Agent while retaining its code, version, and tenant identity.
      */
-    public void update(String tenantId, long id, String userId, UpdateAgentRequest request) {
+    public void update(String tenantId, long id, String userId, UpdateAgentRequest request, Long outputSchemaId) {
         jdbcTemplate.update(
                 """
                 UPDATE agent_config
                 SET agent_name = ?, description = ?, system_prompt = ?, model_provider = ?, model_name = ?,
-                    memory_enabled = ?, human_review_enabled = ?, max_steps = ?, updated_by = ?,
+                    output_schema_id = ?, memory_enabled = ?, human_review_enabled = ?, max_steps = ?, updated_by = ?,
                     updated_at = CURRENT_TIMESTAMP
                 WHERE tenant_id = ? AND id = ?
                 """,
                 request.agentName(), request.description(), request.systemPrompt(), request.modelProvider(), request.modelName(),
-                request.memoryEnabled(), request.humanReviewEnabled(), request.maxSteps(), userId, tenantId, id
+                outputSchemaId, request.memoryEnabled(), request.humanReviewEnabled(), request.maxSteps(), userId, tenantId, id
         );
     }
 
@@ -162,7 +164,7 @@ public class AgentConfigRepository {
         return jdbcTemplate.query(
                 """
                 SELECT id, tenant_id, agent_code, agent_name, description, system_prompt,
-                       model_provider, model_name, memory_enabled, human_review_enabled,
+                       model_provider, model_name, output_schema_id, memory_enabled, human_review_enabled,
                        max_steps, status, version, created_by, created_at, updated_by, updated_at
                 FROM agent_config
                 WHERE tenant_id = ? AND agent_code = ?
@@ -188,6 +190,7 @@ public class AgentConfigRepository {
                 rs.getString("system_prompt"),
                 rs.getString("model_provider"),
                 rs.getString("model_name"),
+                rs.getObject("output_schema_id", Long.class),
                 rs.getBoolean("memory_enabled"),
                 rs.getBoolean("human_review_enabled"),
                 rs.getInt("max_steps"),

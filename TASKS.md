@@ -19,7 +19,7 @@
 - [x] Implement Agent Config CRUD.
 - [x] Implement Tool Config CRUD.
 - [x] Implement Agent-Tool relation management.
-- [ ] Implement Output Schema management.
+- [x] Implement Output Schema management.
 
 ## Phase 3: Agent Run Chain
 
@@ -36,4 +36,4 @@
 
 ## Suggested Next Codex Task
 
-Implement Output Schema management in `agentflow-api` with tenant filtering and audit records.
+Implement Agent Run creation and queueing in `agentflow-api`, keeping run creation asynchronous and tenant-scoped.

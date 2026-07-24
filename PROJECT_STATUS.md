@@ -22,6 +22,7 @@ Phase 2: Backend foundation.
 - Implemented tenant-scoped Agent Config CRUD, controlled Agent lifecycle actions, and Agent configuration audit records.
 - Implemented tenant-scoped Tool Config CRUD, JSON Tool Contract persistence, backend-enforced risk review rules, logical disable, and audit records.
 - Implemented Agent-Tool relation management with tenant isolation, Agent and Tool lifecycle checks, logical relation disable, and audit records.
+- Implemented tenant-scoped Output Schema CRUD with JSON contract persistence, logical disable, audit records, and optional enabled-schema references from Agent configurations.
 - Validated an isolated AgentFlow Docker Compose deployment through Nginx, including API and Runtime health endpoints, JWT authentication, Agent lifecycle access, and audit logging.
 
 ## In Progress

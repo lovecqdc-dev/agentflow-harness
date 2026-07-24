@@ -16,6 +16,7 @@
 
 ### Added
 
+- Tenant-scoped Output Schema CRUD with JSON contract persistence, logical disable, audit records, and Agent output-schema reference validation.
 - Tenant-scoped Agent-Tool relation management with lifecycle checks, logical relation disable, and audit records.
 - Tenant-scoped Tool Config CRUD with JSON Tool Contract persistence, risk-policy enforcement, logical disable, and integration tests.
 - Tenant-scoped Agent Config CRUD with paged listing, controlled publish/disable/archive actions, and version lookup.

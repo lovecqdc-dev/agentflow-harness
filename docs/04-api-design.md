@@ -170,6 +170,7 @@ GET    /api/agents/{id}/versions
   "systemPrompt": "你是一个企业政策申报分析助手，必须基于工具结果和引用证据给出判断。",
   "modelProvider": "deepseek",
   "modelName": "deepseek-chat",
+  "outputSchemaId": 1,
   "memoryEnabled": true,
   "humanReviewEnabled": true,
   "maxSteps": 8
@@ -206,7 +207,7 @@ ARCHIVED
 
 创建时固定为 `DRAFT` 和版本 `1.0.0`。更新请求不接受 `agentCode` 或 `status`，仅允许修改 `DRAFT`、`DISABLED` 的配置；已发布版本不可直接修改。当前允许 `DRAFT` 或 `DISABLED` 发布、`PUBLISHED` 停用、未归档版本归档。跨租户 ID 一律返回 `NOT_FOUND`，并写失败审计记录。
 
-`toolIds`、`outputSchemaId`、新版本创建和 `TESTING` 状态流转不属于当前 Agent Config CRUD 范围，分别由后续 Agent-Tool 绑定、Output Schema 和 Agent Run 链路任务实现。
+`outputSchemaId` 是创建和更新 Agent 时的可选字段；提供时必须引用当前租户内启用的 Output Schema，跨租户、缺失或已停用的 ID 均被拒绝并写失败审计。`toolIds`、新版本创建和 `TESTING` 状态流转仍由后续 Agent-Tool 或 Agent Run 链路任务实现。
 
 ## 7. Tool 配置接口
 
@@ -289,7 +290,33 @@ POST /api/agents/{agentId}/tools/{toolId}/disable
 
 绑定只管理 Agent 可用 Tool Contract，不调用工具。Agent 必须处于 DRAFT 或 DISABLED，Tool 必须启用；跨租户 Agent、Tool 或关系一律返回 `NOT_FOUND` 并写失败审计。
 
-## 9. Agent Run 接口
+## 9. Output Schema 接口
+
+```text
+POST   /api/output-schemas
+GET    /api/output-schemas
+GET    /api/output-schemas/{id}
+PUT    /api/output-schemas/{id}
+POST   /api/output-schemas/{id}/disable
+```
+
+创建请求：
+
+```json
+{
+  "schemaCode": "policy_analysis_result",
+  "schemaName": "政策分析结果",
+  "description": "政策申报分析 Agent 的最终结构化输出契约",
+  "schemaJson": {
+    "type": "object",
+    "required": ["conclusion", "evidence"]
+  }
+}
+```
+
+所有接口要求 Bearer JWT，Schema 仅对所属租户可见。`schemaJson` 必须是 JSON 对象，序列化后最大 20,000 个字符；创建版本固定为 `1.0.0`。禁用采用逻辑停用且不可逆，停用后的 Schema 不可修改，也不能再绑定到 Agent。该接口只管理结构化输出契约，不在 API 服务中执行 Agent 输出校验；实际校验属于后续 Runtime Structured Output 链路。
+
+## 10. Agent Run 接口
 
 ```text
 POST   /api/runs
@@ -324,7 +351,7 @@ GET    /api/runs/{runId}/events
 }
 ```
 
-## 10. Trace 接口
+## 11. Trace 接口
 
 ```text
 GET /api/runs/{runId}/trace
@@ -351,7 +378,7 @@ Trace 响应示例：
 }
 ```
 
-## 11. 人工审核接口
+## 12. 人工审核接口
 
 ```text
 GET    /api/reviews/pending
@@ -386,7 +413,7 @@ POST   /api/reviews/{id}/modify-approve
 }
 ```
 
-## 12. Eval 接口
+## 13. Eval 接口
 
 ```text
 POST   /api/eval-datasets
@@ -408,7 +435,7 @@ GET    /api/evals/{evalTaskId}/report
 }
 ```
 
-## 13. 文件接口
+## 14. 文件接口
 
 ```text
 POST   /api/files/upload
@@ -426,7 +453,7 @@ multipart/form-data
 file=<binary>
 ```
 
-## 14. Runtime 内部接口
+## 15. Runtime 内部接口
 
 Runtime 接口只供 agentflow-api 调用，不直接暴露给普通用户。
 
@@ -455,7 +482,7 @@ Runtime 返回：
 }
 ```
 
-## 15. SSE 状态推送
+## 16. SSE 状态推送
 
 ```text
 GET /api/runs/{runId}/events
