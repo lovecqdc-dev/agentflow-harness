@@ -10,6 +10,7 @@
 - Docker deployment now defaults to configurable China-accessible image mirror prefixes for base images and Compose service images.
 - `agentflow-api` Docker builds now use a Maven mirror configuration and verbose Maven output for easier server-side troubleshooting.
 - `agentflow-api` packaging now explicitly runs Spring Boot `repackage`, so the deployment image receives an executable application JAR.
+- Docker Compose now fixes its project name as `agentflow`, preventing container-name conflicts when the compose file is invoked by path.
 - `agentflow-api` Maven compilation now targets Java 17 so Java record types compile correctly.
 - `scripts/check-api.sh` now falls back to a Maven JDK 17 Docker image when the host does not provide Java 17.
 

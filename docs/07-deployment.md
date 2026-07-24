@@ -103,10 +103,10 @@ MAX_UPLOAD_SIZE_MB=50
 
 ```bash
 cp .env.example .env
-docker compose -f deploy/docker-compose.yml --env-file .env up -d --build
+docker compose --project-name agentflow -f deploy/docker-compose.yml --env-file .env up -d --build
 ```
 
-`agentflow-api` is packaged as an executable Spring Boot JAR during this build; its container starts the JAR with `java -jar`.
+`agentflow-api` is packaged as an executable Spring Boot JAR during this build; its container starts the JAR with `java -jar`. The explicit Compose project name keeps container and network names stable when the file is invoked by path.
 
 查看状态：
 

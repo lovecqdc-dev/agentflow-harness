@@ -1,4 +1,7 @@
 # Image prefixes default to a China-accessible Docker Hub mirror and can be overridden from .env.
+# Keep the Compose project stable when this file is invoked from the deploy directory.
+name: agentflow
+
 services:
   postgres:
     image: ${DOCKERHUB_PGVECTOR_PREFIX:-docker.m.daocloud.io/pgvector}/pgvector:pg15
