@@ -17,7 +17,7 @@
 - [x] Implement unified tenant context.
 - [x] Implement audit log service.
 - [x] Implement Agent Config CRUD.
-- [ ] Implement Tool Config CRUD.
+- [x] Implement Tool Config CRUD.
 - [ ] Implement Agent-Tool relation management.
 - [ ] Implement Output Schema management.
 
@@ -36,4 +36,4 @@
 
 ## Suggested Next Codex Task
 
-Implement Agent Config CRUD in `agentflow-api` with tenant filtering and audit records.
+Implement Agent-Tool relation management in `agentflow-api` with tenant filtering and audit records.

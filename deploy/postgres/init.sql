@@ -71,6 +71,9 @@ CREATE TABLE IF NOT EXISTS tool_config (
     UNIQUE (tenant_id, tool_code, version)
 );
 
+-- Supports tenant-filtered Tool Contract lists and enabled-state checks in the future Tool Gateway.
+CREATE INDEX IF NOT EXISTS idx_tool_config_tenant_enabled ON tool_config (tenant_id, enabled);
+
 CREATE TABLE IF NOT EXISTS agent_tool_relation (
     id BIGSERIAL PRIMARY KEY,
     tenant_id VARCHAR(64) NOT NULL,

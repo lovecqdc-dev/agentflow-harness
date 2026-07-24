@@ -215,10 +215,10 @@ POST   /api/tools
 GET    /api/tools
 GET    /api/tools/{id}
 PUT    /api/tools/{id}
-POST   /api/tools/{id}/test
 POST   /api/tools/{id}/disable
-GET    /api/tools/{id}/calls
 ```
+
+当前接口仅管理 Tool Contract，不执行工具。`POST /api/tools/{id}/test` 由后续 Tool Gateway 实现，`GET /api/tools/{id}/calls` 由 Tool Call Log 与 Trace 任务实现。
 
 创建 Tool 请求：
 
@@ -267,6 +267,8 @@ MEDIUM
 HIGH
 CRITICAL
 ```
+
+当前风险约束：HIGH、CRITICAL 工具会由后端强制设置 `needHumanReview=true`；LOW 工具不能声明 `sideEffect=true`。FILE_GENERATE 最低为 MEDIUM，HTTP_CALL、WRITE_DB、EMAIL_SEND 最低为 HIGH，DELETE_ACTION 必须为 CRITICAL。禁用是逻辑停用，禁用后的 Tool Contract 不可更新。
 
 ## 8. Agent Run 接口
 

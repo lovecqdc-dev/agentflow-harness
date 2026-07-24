@@ -16,6 +16,7 @@
 
 ### Added
 
+- Tenant-scoped Tool Config CRUD with JSON Tool Contract persistence, risk-policy enforcement, logical disable, and integration tests.
 - Tenant-scoped Agent Config CRUD with paged listing, controlled publish/disable/archive actions, and version lookup.
 - Agent configuration audit records, lifecycle validation, cross-tenant access blocking, and Agent API integration tests.
 - `agentflow-api` JWT authentication with `POST /api/auth/login` and `GET /api/auth/me`.

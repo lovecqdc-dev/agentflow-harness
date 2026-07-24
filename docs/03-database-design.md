@@ -122,7 +122,12 @@ CREATE TABLE IF NOT EXISTS tool_config (
     updated_at TIMESTAMP DEFAULT NOW(),
     UNIQUE (tenant_id, tool_code, version)
 );
+
+CREATE INDEX IF NOT EXISTS idx_tool_config_tenant_enabled
+ON tool_config (tenant_id, enabled);
 ```
+
+当前 Tool Config CRUD 创建 `1.0.0` 版本，并允许修改已启用的契约字段；禁用后保留为不可修改的治理历史记录。`input_schema` 与 `output_schema` 必须为 JSON 对象。HIGH 和 CRITICAL 风险等级由后端强制标记 `need_human_review=true`，LOW 风险工具不得声明副作用；FILE_GENERATE 最低为 MEDIUM，HTTP_CALL、WRITE_DB、EMAIL_SEND 最低为 HIGH，DELETE_ACTION 必须为 CRITICAL。执行前的 Schema 校验、调用日志与 Tool Gateway 策略仍属于后续任务。
 
 ## 6. agent_tool_relation
 
