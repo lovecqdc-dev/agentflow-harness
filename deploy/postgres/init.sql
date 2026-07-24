@@ -80,8 +80,13 @@ CREATE TABLE IF NOT EXISTS agent_tool_relation (
     agent_id BIGINT NOT NULL,
     tool_id BIGINT NOT NULL,
     enabled BOOLEAN DEFAULT TRUE,
-    created_at TIMESTAMP DEFAULT NOW()
+    created_at TIMESTAMP DEFAULT NOW(),
+    updated_at TIMESTAMP DEFAULT NOW(),
+    UNIQUE (tenant_id, agent_id, tool_id)
 );
+
+CREATE INDEX IF NOT EXISTS idx_agent_tool_relation_tenant_agent
+ON agent_tool_relation (tenant_id, agent_id, enabled);
 
 CREATE TABLE IF NOT EXISTS agent_run (
     id BIGSERIAL PRIMARY KEY,

@@ -18,7 +18,7 @@
 - [x] Implement audit log service.
 - [x] Implement Agent Config CRUD.
 - [x] Implement Tool Config CRUD.
-- [ ] Implement Agent-Tool relation management.
+- [x] Implement Agent-Tool relation management.
 - [ ] Implement Output Schema management.
 
 ## Phase 3: Agent Run Chain
@@ -36,4 +36,4 @@
 
 ## Suggested Next Codex Task
 
-Implement Agent-Tool relation management in `agentflow-api` with tenant filtering and audit records.
+Implement Output Schema management in `agentflow-api` with tenant filtering and audit records.

@@ -138,9 +138,16 @@ CREATE TABLE IF NOT EXISTS agent_tool_relation (
     agent_id BIGINT NOT NULL,
     tool_id BIGINT NOT NULL,
     enabled BOOLEAN DEFAULT TRUE,
-    created_at TIMESTAMP DEFAULT NOW()
+    created_at TIMESTAMP DEFAULT NOW(),
+    updated_at TIMESTAMP DEFAULT NOW(),
+    UNIQUE (tenant_id, agent_id, tool_id)
 );
+
+CREATE INDEX IF NOT EXISTS idx_agent_tool_relation_tenant_agent
+ON agent_tool_relation (tenant_id, agent_id, enabled);
 ```
+
+关系记录由 Agent 和 Tool 的当前认证租户共同约束，不接受客户端 `tenant_id`。绑定只允许 DRAFT 或 DISABLED Agent 使用启用的 Tool；关系使用 `enabled` 逻辑停用，保留历史以支持审计和后续运行快照。
 
 ## 7. agent_run
 

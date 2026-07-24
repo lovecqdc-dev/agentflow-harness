@@ -270,7 +270,26 @@ CRITICAL
 
 当前风险约束：HIGH、CRITICAL 工具会由后端强制设置 `needHumanReview=true`；LOW 工具不能声明 `sideEffect=true`。FILE_GENERATE 最低为 MEDIUM，HTTP_CALL、WRITE_DB、EMAIL_SEND 最低为 HIGH，DELETE_ACTION 必须为 CRITICAL。禁用是逻辑停用，禁用后的 Tool Contract 不可更新。
 
-## 8. Agent Run 接口
+## 8. Agent-Tool 绑定接口
+
+```text
+POST /api/agents/{agentId}/tools
+GET  /api/agents/{agentId}/tools
+POST /api/agents/{agentId}/tools/{toolId}/enable
+POST /api/agents/{agentId}/tools/{toolId}/disable
+```
+
+创建绑定请求：
+
+```json
+{
+  "toolId": 1
+}
+```
+
+绑定只管理 Agent 可用 Tool Contract，不调用工具。Agent 必须处于 DRAFT 或 DISABLED，Tool 必须启用；跨租户 Agent、Tool 或关系一律返回 `NOT_FOUND` 并写失败审计。
+
+## 9. Agent Run 接口
 
 ```text
 POST   /api/runs
@@ -305,7 +324,7 @@ GET    /api/runs/{runId}/events
 }
 ```
 
-## 9. Trace 接口
+## 10. Trace 接口
 
 ```text
 GET /api/runs/{runId}/trace
@@ -332,7 +351,7 @@ Trace 响应示例：
 }
 ```
 
-## 10. 人工审核接口
+## 11. 人工审核接口
 
 ```text
 GET    /api/reviews/pending
@@ -367,7 +386,7 @@ POST   /api/reviews/{id}/modify-approve
 }
 ```
 
-## 11. Eval 接口
+## 12. Eval 接口
 
 ```text
 POST   /api/eval-datasets
@@ -389,7 +408,7 @@ GET    /api/evals/{evalTaskId}/report
 }
 ```
 
-## 12. 文件接口
+## 13. 文件接口
 
 ```text
 POST   /api/files/upload
@@ -407,7 +426,7 @@ multipart/form-data
 file=<binary>
 ```
 
-## 13. Runtime 内部接口
+## 14. Runtime 内部接口
 
 Runtime 接口只供 agentflow-api 调用，不直接暴露给普通用户。
 
@@ -436,7 +455,7 @@ Runtime 返回：
 }
 ```
 
-## 14. SSE 状态推送
+## 15. SSE 状态推送
 
 ```text
 GET /api/runs/{runId}/events
