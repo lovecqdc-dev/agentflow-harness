@@ -6,8 +6,8 @@ import com.fasterxml.jackson.databind.JsonNode;
 import java.time.LocalDateTime;
 
 /**
- * Captures the tenant-owned, immutable creation snapshot for one asynchronous Agent execution request.
- * Runtime execution fields remain nullable until later Planner and Executor tasks advance the state machine.
+ * 保存一次异步 Agent 执行请求所属租户的不可变创建快照。
+ * 在后续 Planner 和 Executor 推进状态机之前，Runtime 执行字段保持可空。
  */
 public record AgentRun(
         long id,

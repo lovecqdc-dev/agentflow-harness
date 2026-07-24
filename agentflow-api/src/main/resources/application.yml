@@ -21,9 +21,17 @@ management:
       exposure:
         include: health,info
 
-# JWT secrets are read from environment/configuration; production must override JWT_SECRET.
+# JWT 密钥从环境变量或配置读取；生产环境必须显式设置 JWT_SECRET。
 agentflow:
   security:
     jwt:
       secret: ${JWT_SECRET:}
       expire-minutes: ${JWT_EXPIRE_MINUTES:1440}
+  dispatch:
+    # Redis 暂时不可用时，PostgreSQL outbox 仍然是投递事实源。
+    enabled: ${RUN_DISPATCH_ENABLED:true}
+    fixed-delay-ms: ${RUN_DISPATCH_FIXED_DELAY_MS:1000}
+    batch-size: ${RUN_DISPATCH_BATCH_SIZE:20}
+    retry-delay-seconds: ${RUN_DISPATCH_RETRY_DELAY_SECONDS:10}
+    claim-timeout-seconds: ${RUN_DISPATCH_CLAIM_TIMEOUT_SECONDS:60}
+    stream-prefix: ${RUN_DISPATCH_STREAM_PREFIX:agentflow:tenant}

@@ -1,6 +1,6 @@
 CREATE EXTENSION IF NOT EXISTS vector;
 
--- User accounts are tenant-scoped and store only BCrypt password hashes for API authentication.
+-- 用户账户按租户隔离，只保存用于 API 认证的 BCrypt 密码哈希。
 CREATE TABLE IF NOT EXISTS user_account (
     id BIGSERIAL PRIMARY KEY,
     tenant_id VARCHAR(64) NOT NULL,
@@ -23,7 +23,7 @@ VALUES
 ('default', 'u001', 'admin', '$2a$10$YjVMvr8FKCSXBonMDcekoOJm28/AveNFHTfleYzWS/lBSkJkBmefC', '["SYSTEM_ADMIN"]'::jsonb, 'ACTIVE')
 ON CONFLICT (tenant_id, username) DO NOTHING;
 
--- Reusable output contracts are tenant-owned so an Agent cannot select a schema from another tenant.
+-- 可复用输出契约归租户所有，防止 Agent 选择其他租户的 Schema。
 CREATE TABLE IF NOT EXISTS output_schema (
     id BIGSERIAL PRIMARY KEY,
     tenant_id VARCHAR(64) NOT NULL,
@@ -38,7 +38,7 @@ CREATE TABLE IF NOT EXISTS output_schema (
     UNIQUE (tenant_id, schema_code, version)
 );
 
--- Supports the tenant-filtered schema list and enabled-state lookup performed before Agent configuration writes.
+-- 支持按租户查询 Schema 列表，并在写入 Agent 配置前检查启用状态。
 CREATE INDEX IF NOT EXISTS idx_output_schema_tenant_enabled ON output_schema (tenant_id, enabled);
 
 CREATE TABLE IF NOT EXISTS agent_config (
@@ -64,7 +64,7 @@ CREATE TABLE IF NOT EXISTS agent_config (
     UNIQUE (tenant_id, agent_code, version)
 );
 
--- Supports tenant-scoped Agent lists and lifecycle queries without scanning other tenants' records.
+-- 支持租户范围内的 Agent 列表和生命周期查询，避免扫描其他租户记录。
 CREATE INDEX IF NOT EXISTS idx_agent_config_tenant_status ON agent_config (tenant_id, status);
 
 CREATE TABLE IF NOT EXISTS tool_config (
@@ -89,7 +89,7 @@ CREATE TABLE IF NOT EXISTS tool_config (
     UNIQUE (tenant_id, tool_code, version)
 );
 
--- Supports tenant-filtered Tool Contract lists and enabled-state checks in the future Tool Gateway.
+-- 支持按租户查询 Tool Contract 列表，并为后续 Tool Gateway 提供启用状态检查。
 CREATE INDEX IF NOT EXISTS idx_tool_config_tenant_enabled ON tool_config (tenant_id, enabled);
 
 CREATE TABLE IF NOT EXISTS agent_tool_relation (
@@ -132,6 +132,25 @@ CREATE TABLE IF NOT EXISTS agent_run (
 
 CREATE INDEX IF NOT EXISTS idx_agent_run_tenant_status ON agent_run (tenant_id, status);
 CREATE INDEX IF NOT EXISTS idx_agent_run_run_id ON agent_run (run_id);
+
+CREATE TABLE IF NOT EXISTS run_dispatch_outbox (
+    id BIGSERIAL PRIMARY KEY,
+    tenant_id VARCHAR(64) NOT NULL,
+    run_id VARCHAR(128) NOT NULL,
+    event_type VARCHAR(64) NOT NULL,
+    status VARCHAR(32) NOT NULL,
+    attempt_count INT DEFAULT 0,
+    next_attempt_at TIMESTAMP DEFAULT NOW(),
+    locked_at TIMESTAMP,
+    dispatched_at TIMESTAMP,
+    last_error VARCHAR(255),
+    created_at TIMESTAMP DEFAULT NOW(),
+    updated_at TIMESTAMP DEFAULT NOW(),
+    UNIQUE (tenant_id, run_id, event_type)
+);
+
+CREATE INDEX IF NOT EXISTS idx_run_dispatch_outbox_due
+ON run_dispatch_outbox (status, next_attempt_at);
 
 CREATE TABLE IF NOT EXISTS agent_step (
     id BIGSERIAL PRIMARY KEY,

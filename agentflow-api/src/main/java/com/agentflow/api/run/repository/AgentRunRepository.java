@@ -18,8 +18,8 @@ import java.util.List;
 import java.util.Optional;
 
 /**
- * Persists Agent Run requests with an explicit tenant predicate. The repository deliberately has no Runtime
- * client dependency: persistence and asynchronous dispatch are separate responsibilities.
+ * 使用显式租户条件持久化 Agent Run 请求。Repository 刻意不依赖 Runtime 客户端，
+ * 因为持久化和异步投递属于两个独立职责。
  */
 @Repository
 public class AgentRunRepository {
@@ -31,7 +31,7 @@ public class AgentRunRepository {
         this.objectMapper = objectMapper;
     }
 
-    /** Stores the initial CREATED state before the service records the documented transition to QUEUED. */
+    /** 保存初始 CREATED 状态，随后由 Service 按文档规则推进到 QUEUED。 */
     public AgentRun create(String tenantId, String runId, long agentId, String agentVersion, String userId,
                            CreateAgentRunRequest request) {
         Timestamp now = Timestamp.valueOf(LocalDateTime.now());
@@ -59,15 +59,22 @@ public class AgentRunRepository {
         return findByTenantAndRunId(tenantId, runId).orElseThrow();
     }
 
-    /** Advances status inside the caller's transaction so dispatch cannot observe an uncommitted Run record. */
-    public void updateStatus(String tenantId, String runId, AgentRunStatus status) {
-        jdbcTemplate.update(
-                "UPDATE agent_run SET status = ?, updated_at = CURRENT_TIMESTAMP WHERE tenant_id = ? AND run_id = ?",
-                status.name(), tenantId, runId
+    /**
+     * 只有持久化状态仍符合调用方预期时才推进状态。受影响行数作为乐观并发控制信号，
+     * 防止两个工作线程提交相互竞争的状态流转。
+     */
+    public int transitionStatus(String tenantId, String runId, AgentRunStatus expected, AgentRunStatus target) {
+        return jdbcTemplate.update(
+                """
+                UPDATE agent_run
+                SET status = ?, updated_at = CURRENT_TIMESTAMP
+                WHERE tenant_id = ? AND run_id = ? AND status = ?
+                """,
+                target.name(), tenantId, runId, expected.name()
         );
     }
 
-    /** Resolves a Run only inside its tenant, preventing run identifiers from becoming cross-tenant handles. */
+    /** 只在指定租户内查询 Run，防止 runId 变成跨租户资源句柄。 */
     public Optional<AgentRun> findByTenantAndRunId(String tenantId, String runId) {
         List<AgentRun> runs = jdbcTemplate.query(
                 """
@@ -81,7 +88,7 @@ public class AgentRunRepository {
         return runs.stream().findFirst();
     }
 
-    /** Binds JSONB on PostgreSQL and the text representation used by the H2 integration-test schema. */
+    /** PostgreSQL 使用 JSONB 绑定，H2 集成测试结构使用等价文本表示。 */
     private void setJson(PreparedStatement statement, int index, JsonNode value) throws SQLException {
         if (value == null || value.isNull()) {
             statement.setNull(index, Types.VARCHAR);
@@ -92,7 +99,7 @@ public class AgentRunRepository {
         }
     }
 
-    /** Rebuilds structured input only for internal use; API responses intentionally avoid returning it by default. */
+    /** 仅供内部逻辑重建结构化输入；API 响应默认不会返回该敏感字段。 */
     private AgentRun map(ResultSet resultSet) throws SQLException {
         try {
             Timestamp createdAt = resultSet.getTimestamp("created_at");

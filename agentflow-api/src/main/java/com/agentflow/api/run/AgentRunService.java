@@ -11,6 +11,7 @@ import com.agentflow.api.context.TenantContext;
 import com.agentflow.api.context.UserContext;
 import com.agentflow.api.run.dto.AgentRunResponse;
 import com.agentflow.api.run.dto.CreateAgentRunRequest;
+import com.agentflow.api.run.dispatch.RunDispatchOutboxService;
 import com.agentflow.api.run.model.AgentRun;
 import com.agentflow.api.run.repository.AgentRunRepository;
 import com.agentflow.api.run.repository.RunTraceRepository;
@@ -22,8 +23,8 @@ import java.util.Map;
 import java.util.UUID;
 
 /**
- * Creates tenant-scoped asynchronous Run records. This service stops at QUEUED: a later dispatch task owns
- * Redis publication and Runtime invocation, so an HTTP request can never execute a long-running Agent inline.
+ * 创建并读取租户范围内的异步 Run 记录。创建流程在 QUEUED 状态结束，同时保存投递 outbox 事件；
+ * Redis 投递由独立后台发布器负责，因此 HTTP 请求不会同步执行 Agent。
  */
 @Service
 public class AgentRunService {
@@ -32,19 +33,24 @@ public class AgentRunService {
     private final AgentConfigRepository agentConfigRepository;
     private final AgentRunRepository agentRunRepository;
     private final RunTraceRepository runTraceRepository;
+    private final AgentRunStateMachine stateMachine;
+    private final RunDispatchOutboxService dispatchOutboxService;
     private final AuditLogService auditLogService;
 
     public AgentRunService(AgentConfigRepository agentConfigRepository, AgentRunRepository agentRunRepository,
-                           RunTraceRepository runTraceRepository, AuditLogService auditLogService) {
+                           RunTraceRepository runTraceRepository, AgentRunStateMachine stateMachine,
+                           RunDispatchOutboxService dispatchOutboxService, AuditLogService auditLogService) {
         this.agentConfigRepository = agentConfigRepository;
         this.agentRunRepository = agentRunRepository;
         this.runTraceRepository = runTraceRepository;
+        this.stateMachine = stateMachine;
+        this.dispatchOutboxService = dispatchOutboxService;
         this.auditLogService = auditLogService;
     }
 
     /**
-     * Persists CREATED then QUEUED inside one database transaction. Both lifecycle events receive Trace and
-     * Audit records before the method returns, while no external service is called inside the transaction.
+     * 在同一个数据库事务中依次持久化 CREATED 和 QUEUED。方法返回前会为两个生命周期事件写入
+     * Trace 和 Audit，但事务内部不会调用任何外部服务。
      */
     @Transactional
     public AgentRunResponse create(CreateAgentRunRequest request) {
@@ -62,16 +68,41 @@ public class AgentRunService {
                 Map.of("agentId", agent.id(), "agentVersion", agent.version(), "status", AgentRunStatus.CREATED.name()),
                 "SUCCESS", "LOW");
 
-        agentRunRepository.updateStatus(tenantId, runId, AgentRunStatus.QUEUED);
+        stateMachine.requireTransition(AgentRunStatus.CREATED, AgentRunStatus.QUEUED);
+        if (agentRunRepository.transitionStatus(
+                tenantId, runId, AgentRunStatus.CREATED, AgentRunStatus.QUEUED
+        ) != 1) {
+            throw new IllegalStateException("Run status changed before it could be queued.");
+        }
         runTraceRepository.recordState(tenantId, runId, AgentRunStatus.QUEUED);
+        dispatchOutboxService.enqueue(tenantId, runId);
         auditLogService.record(tenantId, currentUser.userId(), "run.queue", RESOURCE_TYPE, runId,
                 Map.of("agentId", agent.id(), "status", AgentRunStatus.QUEUED.name()), "SUCCESS", "LOW");
         return AgentRunResponse.from(agentRunRepository.findByTenantAndRunId(tenantId, created.runId()).orElseThrow());
     }
 
     /**
-     * Requires a published Agent because draft, disabled, and archived configuration versions are not valid
-     * executable snapshots. Missing or foreign IDs are deliberately concealed as not found and audited.
+     * 只解析当前租户拥有的 Run 记录。不存在的 ID 和其他租户的 ID 使用相同响应，
+     * 防止调用方通过 Run 标识探测其他租户的执行历史。
+     * 状态轮询未来会高频发生，因此成功查询不逐次写审计；被拒绝的查询仍会保留审计证据，
+     * 用于排查跨租户访问或非法访问。
+     */
+    @Transactional(readOnly = true)
+    public AgentRunResponse get(String runId) {
+        CurrentUser currentUser = UserContext.require();
+        String tenantId = TenantContext.requireTenantId();
+        AgentRun run = agentRunRepository.findByTenantAndRunId(tenantId, runId)
+                .orElseGet(() -> {
+                    auditLogService.recordFailure(tenantId, currentUser.userId(), "run.read", RESOURCE_TYPE, runId,
+                            Map.of("runId", runId), "MEDIUM");
+                    throw new ResourceNotFoundException("Run not found.");
+                });
+        return AgentRunResponse.from(run);
+    }
+
+    /**
+     * 要求 Agent 必须处于已发布状态，因为草稿、停用或归档版本不能作为合法执行快照。
+     * 不存在或属于其他租户的 ID 统一隐藏为资源不存在，并写入失败审计。
      */
     private AgentConfig requirePublishedAgent(String tenantId, CurrentUser currentUser, long agentId) {
         AgentConfig agent = agentConfigRepository.findByTenantAndId(tenantId, agentId)
@@ -89,8 +120,8 @@ public class AgentRunService {
     }
 
     /**
-     * Restricts input to a bounded JSON object before persistence. The task text and input are never copied
-     * into audit metadata or the creation Trace spans because they can contain sensitive business content.
+     * 持久化前将输入限制为有大小上限的 JSON 对象。任务文本和输入可能包含敏感业务内容，
+     * 因此不会复制到审计元数据或创建阶段的 Trace Span 中。
      */
     private void validateInput(String tenantId, CurrentUser currentUser, CreateAgentRunRequest request) {
         JsonNode input = request.input();

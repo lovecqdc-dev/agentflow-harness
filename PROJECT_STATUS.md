@@ -24,6 +24,9 @@ Phase 3: Agent Run chain foundation.
 - Implemented Agent-Tool relation management with tenant isolation, Agent and Tool lifecycle checks, logical relation disable, and audit records.
 - Implemented tenant-scoped Output Schema CRUD with JSON contract persistence, logical disable, audit records, and optional enabled-schema references from Agent configurations.
 - Implemented tenant-scoped Agent Run creation for published Agents, including persisted `CREATED → QUEUED` state transition, minimal state Trace, and audit records without synchronous Runtime execution.
+- Implemented tenant-scoped Agent Run status lookup with safe response fields, JWT protection, concealed cross-tenant access, and failed-access audit records.
+- Implemented the explicit Agent Run transition graph with optimistic status predicates and terminal-state protection.
+- Implemented reliable tenant-scoped Redis Stream dispatch through a PostgreSQL outbox, bounded claiming, retry leases, dispatch Trace, and audit records.
 - Validated an isolated AgentFlow Docker Compose deployment through Nginx, including API and Runtime health endpoints, JWT authentication, Agent lifecycle access, and audit logging.
 
 ## In Progress
@@ -32,7 +35,7 @@ Phase 3: Agent Run chain foundation.
 
 ## Not Started
 
-- Redis queue dispatch and Runtime start/resume/cancel integration.
+- Runtime Redis Consumer Group and start/resume/cancel integration.
 - Planner.
 - Executor.
 - Tool Gateway.

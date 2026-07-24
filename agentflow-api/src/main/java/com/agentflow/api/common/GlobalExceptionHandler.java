@@ -9,7 +9,7 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 @RestControllerAdvice
 public class GlobalExceptionHandler {
     /**
-     * Converts request validation failures into the platform response envelope.
+     * 将请求参数校验异常转换为平台统一响应格式。
      */
     @ExceptionHandler(MethodArgumentNotValidException.class)
     @ResponseStatus(HttpStatus.BAD_REQUEST)
@@ -18,7 +18,7 @@ public class GlobalExceptionHandler {
     }
 
     /**
-     * Converts business validation failures into the documented validation response contract.
+     * 将业务规则校验异常转换为文档约定的参数校验响应。
      */
     @ExceptionHandler(ValidationException.class)
     @ResponseStatus(HttpStatus.BAD_REQUEST)
@@ -27,7 +27,7 @@ public class GlobalExceptionHandler {
     }
 
     /**
-     * Converts tenant-scoped missing resources into the documented not-found response contract.
+     * 将当前租户范围内的资源不存在异常转换为统一的资源未找到响应。
      */
     @ExceptionHandler(ResourceNotFoundException.class)
     @ResponseStatus(HttpStatus.NOT_FOUND)
@@ -36,7 +36,16 @@ public class GlobalExceptionHandler {
     }
 
     /**
-     * Converts authentication failures into a unified unauthorized response.
+     * 将非法状态机流转报告为与 Run 当前持久化状态冲突。
+     */
+    @ExceptionHandler(RunStatusInvalidException.class)
+    @ResponseStatus(HttpStatus.CONFLICT)
+    public ApiResponse<Void> handleRunStatusInvalid(RunStatusInvalidException ex) {
+        return ApiResponse.error("RUN_STATUS_INVALID", ex.getMessage());
+    }
+
+    /**
+     * 将认证异常转换为统一的未授权响应。
      */
     @ExceptionHandler(UnauthorizedException.class)
     @ResponseStatus(HttpStatus.UNAUTHORIZED)
@@ -45,7 +54,7 @@ public class GlobalExceptionHandler {
     }
 
     /**
-     * Keeps unexpected server errors inside the unified response format.
+     * 将未预期的服务端异常收敛到统一响应格式中。
      */
     @ExceptionHandler(Exception.class)
     @ResponseStatus(HttpStatus.INTERNAL_SERVER_ERROR)

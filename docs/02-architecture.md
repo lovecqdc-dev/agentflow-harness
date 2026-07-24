@@ -137,14 +137,20 @@ agentflow-api 创建 agent_run
 ↓
 agent_run 状态 CREATED
 ↓
-写入 Redis 队列
+同一 PostgreSQL 事务内校验 CREATED → QUEUED，
+更新 agent_run 并写入 run_dispatch_outbox
 ↓
-agent_run 状态 QUEUED
+事务提交后，API 后台发布器将 outbox 事件
+写入租户隔离的 Redis Stream
 ↓
-agentflow-runtime 消费任务
+agentflow-runtime Consumer Group 消费任务（后续任务）
 ↓
-进入 PLANNING / RUNNING
+幂等推进 QUEUED → PLANNING（后续任务）
 ```
+
+Redis Stream 不是 Run 的事实源。Redis 暂时不可用时，outbox 事件保留在 PostgreSQL 并按延迟重试；
+发布成功后才标记 `DISPATCHED`。发布确认窗口允许同一个 `runId` 重复进入 Stream，因此 Runtime
+消费者必须以 `runId` 做幂等控制。
 
 ### 4.2 Agent Runtime 执行链路
 
@@ -203,6 +209,7 @@ PostgreSQL 存储：
 8. Memory；
 9. Audit；
 10. AgentState 快照。
+11. Run dispatch outbox。
 
 Redis 不作为事实源，只做：
 
@@ -211,6 +218,9 @@ Redis 不作为事实源，只做：
 3. 分布式锁；
 4. 运行状态；
 5. SSE 推送辅助。
+
+当前 Run 队列使用 Redis Stream。Stream key 采用
+`agentflow:tenant:{base64url(tenantId)}:run-dispatch`，避免跨租户共享队列或由租户文本改变 key 结构。
 
 ### 5.3 工具必须通过 Tool Gateway
 

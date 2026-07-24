@@ -1,4 +1,4 @@
-# Test profile isolates authentication tests from local PostgreSQL and requires an explicit non-production JWT secret.
+# 测试配置将认证测试与本地 PostgreSQL 隔离，并使用明确的非生产 JWT 密钥。
 spring:
   datasource:
     url: jdbc:h2:mem:agentflow;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1
@@ -14,3 +14,6 @@ agentflow:
     jwt:
       secret: test_jwt_secret_must_be_at_least_32_bytes
       expire-minutes: 60
+  # 集成测试验证持久化 outbox，不依赖本地 Redis 服务。
+  dispatch:
+    enabled: false

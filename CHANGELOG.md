@@ -16,6 +16,9 @@
 
 ### Added
 
+- Explicit Agent Run transition validation with optimistic status updates and terminal-state protection.
+- PostgreSQL Run dispatch outbox with bounded retry leases, tenant-isolated Redis Streams, dispatch Trace, and audit records.
+- Tenant-scoped `GET /api/runs/{runId}` status lookup with JWT protection, safe response fields, cross-tenant concealment, and rejected-access audit records.
 - Tenant-scoped Agent Run submission for published Agents with `CREATED → QUEUED` persistence, creation Trace spans, and audit records.
 - Idempotent PostgreSQL upgrade script for existing data volumes, covering Output Schema and Agent Run additions.
 - Tenant-scoped Output Schema CRUD with JSON contract persistence, logical disable, audit records, and Agent output-schema reference validation.

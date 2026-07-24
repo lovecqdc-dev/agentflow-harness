@@ -77,6 +77,12 @@ POSTGRES_PASSWORD=change_me
 
 # Redis
 REDIS_PASSWORD=change_me
+RUN_DISPATCH_ENABLED=true
+RUN_DISPATCH_FIXED_DELAY_MS=1000
+RUN_DISPATCH_BATCH_SIZE=20
+RUN_DISPATCH_RETRY_DELAY_SECONDS=10
+RUN_DISPATCH_CLAIM_TIMEOUT_SECONDS=60
+RUN_DISPATCH_STREAM_PREFIX=agentflow:tenant
 
 # MinIO
 MINIO_ROOT_USER=agentflow
@@ -107,6 +113,10 @@ docker compose --project-name agentflow -f deploy/docker-compose.yml --env-file 
 ```
 
 `agentflow-api` is packaged as an executable Spring Boot JAR during this build; its container starts the JAR with `java -jar`. The explicit Compose project name keeps container and network names stable when the file is invoked by path.
+
+`RUN_DISPATCH_ENABLED` 控制 API 的 PostgreSQL outbox 发布器。生产环境默认启用；本地只读调试可以关闭。
+发布器每次最多处理 `RUN_DISPATCH_BATCH_SIZE` 条事件，失败后按配置延迟重试。不要将 Stream key
+改成所有租户共享的队列，Runtime 后续必须使用与 API 相同的租户 key 规则和 `runId` 幂等策略。
 
 查看状态：
 

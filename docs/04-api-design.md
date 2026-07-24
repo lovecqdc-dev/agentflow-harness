@@ -358,7 +358,25 @@ GET    /api/runs/{runId}/events
 }
 ```
 
-当前已实现 `POST /api/runs`。创建只接受当前租户已发布的 Agent，保存用户任务、可选 JSON 对象输入和 Agent 版本快照；响应不回显任务与输入。服务在同一事务中记录 `CREATED → QUEUED`，并写最小状态 Trace 和审计记录。创建请求不会同步调用 Runtime、Planner、Executor 或 Tool Gateway，也不会投递 Redis；实际调度、状态查询和控制接口由后续 Agent Run 链路任务实现。
+当前已实现 `POST /api/runs` 与 `GET /api/runs/{runId}`。创建只接受当前租户已发布的 Agent，保存用户任务、可选 JSON 对象输入和 Agent 版本快照；响应不回显任务与输入。服务通过显式状态机在同一事务中记录 `CREATED → QUEUED`，同时写最小状态 Trace、审计记录和 PostgreSQL outbox。事务提交后，后台发布器把只含租户和 Run 标识的事件异步写入租户隔离 Redis Stream；Redis 失败不会回滚已经创建的 Run，而是保留 outbox 并延迟重试。状态查询只读取当前租户的 Run，缺失和跨租户 `runId` 均返回 `NOT_FOUND` 并写失败审计；成功响应复用创建接口的脱敏 Run 元数据，不会复制高频轮询审计。创建请求不会同步调用 Runtime、Planner、Executor 或 Tool Gateway；Runtime 消费、`QUEUED → PLANNING`、状态机控制接口、Trace 明细和 SSE 仍由后续 Agent Run 链路任务实现。
+
+状态查询响应：
+
+```json
+{
+  "code": "0",
+  "message": "success",
+  "data": {
+    "runId": "run_20260630_000001",
+    "agentId": 1,
+    "agentVersion": "1.0.0",
+    "status": "QUEUED",
+    "createdAt": "2026-06-30T10:00:00",
+    "updatedAt": "2026-06-30T10:00:00"
+  },
+  "traceId": null
+}
+```
 
 ## 11. Trace 接口
 

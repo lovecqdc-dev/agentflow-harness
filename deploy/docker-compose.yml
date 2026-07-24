@@ -1,5 +1,5 @@
-# Image prefixes default to a China-accessible Docker Hub mirror and can be overridden from .env.
-# Keep the Compose project stable when this file is invoked from the deploy directory.
+# 镜像前缀默认使用中国网络可访问的 Docker Hub 镜像源，也可以通过 .env 覆盖。
+# 即使从 deploy 目录执行本文件，也保持 Compose 项目名称稳定。
 name: agentflow
 
 services:
@@ -55,6 +55,12 @@ services:
       REDIS_HOST: redis
       REDIS_PORT: 6379
       REDIS_PASSWORD: ${REDIS_PASSWORD:-change_me}
+      RUN_DISPATCH_ENABLED: ${RUN_DISPATCH_ENABLED:-true}
+      RUN_DISPATCH_FIXED_DELAY_MS: ${RUN_DISPATCH_FIXED_DELAY_MS:-1000}
+      RUN_DISPATCH_BATCH_SIZE: ${RUN_DISPATCH_BATCH_SIZE:-20}
+      RUN_DISPATCH_RETRY_DELAY_SECONDS: ${RUN_DISPATCH_RETRY_DELAY_SECONDS:-10}
+      RUN_DISPATCH_CLAIM_TIMEOUT_SECONDS: ${RUN_DISPATCH_CLAIM_TIMEOUT_SECONDS:-60}
+      RUN_DISPATCH_STREAM_PREFIX: ${RUN_DISPATCH_STREAM_PREFIX:-agentflow:tenant}
       RUNTIME_BASE_URL: ${RUNTIME_BASE_URL:-http://agentflow-runtime:8000}
       JWT_SECRET: ${JWT_SECRET:-change_me_long_random_secret}
     volumes:

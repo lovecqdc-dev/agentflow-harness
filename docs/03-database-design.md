@@ -207,7 +207,35 @@ CREATE INDEX IF NOT EXISTS idx_agent_run_run_id
 ON agent_run (run_id);
 ```
 
-当前 Agent Run 创建接口将用户任务和可选 JSON 对象输入持久化为运行快照，先记录 `CREATED`，再在同一事务中推进到 `QUEUED`。创建请求只接受已发布的同租户 Agent；不会在 HTTP 请求中调用 Runtime、Planner 或 Executor。`input_json` 不写入创建审计和最小状态 Trace，避免默认扩大敏感业务数据可见范围。
+当前 Agent Run 创建接口将用户任务和可选 JSON 对象输入持久化为运行快照，先记录 `CREATED`，再通过后端状态机在同一事务中推进到 `QUEUED`。创建请求只接受已发布的同租户 Agent；不会在 HTTP 请求中调用 Runtime、Planner 或 Executor。`input_json` 不写入创建审计、outbox 或最小状态 Trace，避免默认扩大敏感业务数据可见范围。
+
+### 8.1 run_dispatch_outbox
+
+```sql
+CREATE TABLE IF NOT EXISTS run_dispatch_outbox (
+    id BIGSERIAL PRIMARY KEY,
+    tenant_id VARCHAR(64) NOT NULL,
+    run_id VARCHAR(128) NOT NULL,
+    event_type VARCHAR(64) NOT NULL,
+    status VARCHAR(32) NOT NULL,
+    attempt_count INT DEFAULT 0,
+    next_attempt_at TIMESTAMP DEFAULT NOW(),
+    locked_at TIMESTAMP,
+    dispatched_at TIMESTAMP,
+    last_error VARCHAR(255),
+    created_at TIMESTAMP DEFAULT NOW(),
+    updated_at TIMESTAMP DEFAULT NOW(),
+    UNIQUE (tenant_id, run_id, event_type)
+);
+
+CREATE INDEX IF NOT EXISTS idx_run_dispatch_outbox_due
+ON run_dispatch_outbox (status, next_attempt_at);
+```
+
+outbox 与 `agent_run` 的 `QUEUED` 更新在同一 PostgreSQL 事务中提交，解决“数据库已提交但 Redis
+写入失败”造成的任务丢失。发布器使用 `PENDING → PROCESSING → DISPATCHED` 投递状态；
+`PROCESSING` 租约超时后允许其他 API 实例重新领取。Redis 发布成功但数据库确认前进程崩溃时可能
+重复投递，因此消费端必须以 `runId` 幂等。`last_error` 只保存异常类型，不保存连接串或异常原文。
 
 ## 9. agent_step
 
