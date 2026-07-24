@@ -57,6 +57,8 @@ stateDiagram-v2
 7. `PARTIAL_SUCCEEDED` 必须记录成功步骤和失败步骤；
 8. 状态变更必须写入 Trace 和 Audit。
 
+当前 Run 创建接口已实现 `CREATED → QUEUED`：两个状态在同一数据库事务中持久化，并分别写入最小状态 Trace 和审计记录。Redis 调度器、`QUEUED → PLANNING` 及其后的状态流转仍由后续任务实现。
+
 ## 4. Agent Step 状态
 
 | 状态 | 说明 |

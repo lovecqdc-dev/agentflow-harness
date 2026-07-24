@@ -3,6 +3,8 @@ package com.agentflow.api.audit;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
 
 import javax.sql.DataSource;
 import java.sql.Connection;
@@ -45,6 +47,17 @@ public class AuditLogService {
                 """,
                 tenantId, userId, action, resourceType, resourceId, paramsJson, result, riskLevel
         );
+    }
+
+    /**
+     * Commits a rejected-operation audit event independently from a surrounding business transaction. This is
+     * required when validation deliberately throws after recording the attempt: otherwise the caller's rollback
+     * would erase the very evidence needed to investigate rejected or cross-tenant requests.
+     */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void recordFailure(String tenantId, String userId, String action, String resourceType,
+                              String resourceId, Map<String, Object> requestParams, String riskLevel) {
+        record(tenantId, userId, action, resourceType, resourceId, requestParams, "FAILED", riskLevel);
     }
 
     /**

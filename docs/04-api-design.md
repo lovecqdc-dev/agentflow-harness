@@ -346,10 +346,19 @@ GET    /api/runs/{runId}/events
 
 ```json
 {
-  "runId": "run_20260630_000001",
-  "status": "QUEUED"
+  "code": "0",
+  "message": "success",
+  "data": {
+    "runId": "run_20260630_000001",
+    "agentId": 1,
+    "agentVersion": "1.0.0",
+    "status": "QUEUED"
+  },
+  "traceId": null
 }
 ```
+
+当前已实现 `POST /api/runs`。创建只接受当前租户已发布的 Agent，保存用户任务、可选 JSON 对象输入和 Agent 版本快照；响应不回显任务与输入。服务在同一事务中记录 `CREATED → QUEUED`，并写最小状态 Trace 和审计记录。创建请求不会同步调用 Runtime、Planner、Executor 或 Tool Gateway，也不会投递 Redis；实际调度、状态查询和控制接口由后续 Agent Run 链路任务实现。
 
 ## 11. Trace 接口
 

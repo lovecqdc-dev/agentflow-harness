@@ -121,6 +121,18 @@ curl http://localhost:${NGINX_HTTP_PORT:-80}/api/health
 curl http://localhost:${NGINX_HTTP_PORT:-80}/runtime/health
 ```
 
+### 已初始化数据库升级
+
+`init.sql` 只会在 PostgreSQL 数据目录首次创建时由容器执行。部署到已有数据卷前，先完成备份，再从项目根目录执行幂等升级脚本：
+
+```bash
+docker exec -i agentflow-postgres \
+  psql -U "${POSTGRES_USER:-agentflow}" -d "${POSTGRES_DB:-agentflow}" \
+  < deploy/postgres/upgrade.sql
+```
+
+该脚本只添加缺失的 Output Schema、Agent Run 字段和索引，不删除或重写业务记录。执行成功后再重建 `agentflow-api` 容器。
+
 访问地址：
 
 ```text

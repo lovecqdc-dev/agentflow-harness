@@ -2,7 +2,7 @@
 
 ## Current Phase
 
-Phase 2: Backend foundation.
+Phase 3: Agent Run chain foundation.
 
 ## Completed
 
@@ -23,6 +23,7 @@ Phase 2: Backend foundation.
 - Implemented tenant-scoped Tool Config CRUD, JSON Tool Contract persistence, backend-enforced risk review rules, logical disable, and audit records.
 - Implemented Agent-Tool relation management with tenant isolation, Agent and Tool lifecycle checks, logical relation disable, and audit records.
 - Implemented tenant-scoped Output Schema CRUD with JSON contract persistence, logical disable, audit records, and optional enabled-schema references from Agent configurations.
+- Implemented tenant-scoped Agent Run creation for published Agents, including persisted `CREATED → QUEUED` state transition, minimal state Trace, and audit records without synchronous Runtime execution.
 - Validated an isolated AgentFlow Docker Compose deployment through Nginx, including API and Runtime health endpoints, JWT authentication, Agent lifecycle access, and audit logging.
 
 ## In Progress
@@ -31,7 +32,7 @@ Phase 2: Backend foundation.
 
 ## Not Started
 
-- Agent Run creation and queueing.
+- Redis queue dispatch and Runtime start/resume/cancel integration.
 - Planner.
 - Executor.
 - Tool Gateway.

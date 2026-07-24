@@ -16,6 +16,8 @@
 
 ### Added
 
+- Tenant-scoped Agent Run submission for published Agents with `CREATED → QUEUED` persistence, creation Trace spans, and audit records.
+- Idempotent PostgreSQL upgrade script for existing data volumes, covering Output Schema and Agent Run additions.
 - Tenant-scoped Output Schema CRUD with JSON contract persistence, logical disable, audit records, and Agent output-schema reference validation.
 - Tenant-scoped Agent-Tool relation management with lifecycle checks, logical relation disable, and audit records.
 - Tenant-scoped Tool Config CRUD with JSON Tool Contract persistence, risk-policy enforcement, logical disable, and integration tests.

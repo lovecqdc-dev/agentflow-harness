@@ -115,6 +115,7 @@ CREATE TABLE IF NOT EXISTS agent_run (
     user_id VARCHAR(64) NOT NULL,
     user_task TEXT NOT NULL,
     task_type VARCHAR(128),
+    input_json JSONB,
     status VARCHAR(32) NOT NULL,
     current_step_no INT,
     final_output JSONB,
@@ -124,6 +125,7 @@ CREATE TABLE IF NOT EXISTS agent_run (
     total_cost NUMERIC(12,6) DEFAULT 0,
     total_duration_ms BIGINT DEFAULT 0,
     created_at TIMESTAMP DEFAULT NOW(),
+    updated_at TIMESTAMP DEFAULT NOW(),
     started_at TIMESTAMP,
     completed_at TIMESTAMP
 );

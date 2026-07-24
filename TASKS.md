@@ -23,7 +23,7 @@
 
 ## Phase 3: Agent Run Chain
 
-- [ ] Implement Agent Run creation.
+- [x] Implement Agent Run creation.
 - [ ] Implement Run status machine.
 - [ ] Implement Redis queue for async run dispatch.
 - [ ] Implement Runtime start/resume/cancel APIs.
@@ -36,4 +36,4 @@
 
 ## Suggested Next Codex Task
 
-Implement Agent Run creation and queueing in `agentflow-api`, keeping run creation asynchronous and tenant-scoped.
+Implement the Agent Run state machine and Redis queue dispatch, keeping `QUEUED → PLANNING` asynchronous and tenant-scoped.

@@ -185,6 +185,7 @@ CREATE TABLE IF NOT EXISTS agent_run (
     user_id VARCHAR(64) NOT NULL,
     user_task TEXT NOT NULL,
     task_type VARCHAR(128),
+    input_json JSONB,
     status VARCHAR(32) NOT NULL,
     current_step_no INT,
     final_output JSONB,
@@ -194,6 +195,7 @@ CREATE TABLE IF NOT EXISTS agent_run (
     total_cost NUMERIC(12,6) DEFAULT 0,
     total_duration_ms BIGINT DEFAULT 0,
     created_at TIMESTAMP DEFAULT NOW(),
+    updated_at TIMESTAMP DEFAULT NOW(),
     started_at TIMESTAMP,
     completed_at TIMESTAMP
 );
@@ -204,6 +206,8 @@ ON agent_run (tenant_id, status);
 CREATE INDEX IF NOT EXISTS idx_agent_run_run_id
 ON agent_run (run_id);
 ```
+
+当前 Agent Run 创建接口将用户任务和可选 JSON 对象输入持久化为运行快照，先记录 `CREATED`，再在同一事务中推进到 `QUEUED`。创建请求只接受已发布的同租户 Agent；不会在 HTTP 请求中调用 Runtime、Planner 或 Executor。`input_json` 不写入创建审计和最小状态 Trace，避免默认扩大敏感业务数据可见范围。
 
 ## 9. agent_step
 
