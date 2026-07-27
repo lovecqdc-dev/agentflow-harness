@@ -4,6 +4,7 @@
 
 ### Changed
 
+- API-to-Runtime control requests now use HTTP/1.1 explicitly, preventing JDK h2c upgrade probes from being rejected by Uvicorn before Human Review JSON bodies are processed.
 - High-risk Tool Calls now create one tenant-scoped pending Human Review record and can only continue after an immutable reviewer decision.
 - Approved reviews restore the exact Tool Call through the existing PostgreSQL outbox and Redis asynchronous chain; rejected reviews terminate without creating an execution claim or invoking an adapter.
 - Existing PostgreSQL volumes now receive `human_review.updated_at`, a tenant/Tool-Call unique review constraint, and a tenant/status listing index through the idempotent upgrade script.

@@ -38,6 +38,9 @@ public class RuntimeRunControlConfiguration {
 
         HttpClient httpClient = HttpClient.newBuilder()
                 .connectTimeout(Duration.ofSeconds(properties.getConnectTimeoutSeconds()))
+                // Uvicorn 的 HTTP/1.1 服务不接受 JDK 客户端默认发起的明文 h2c 升级；
+                // 固定协议可以避免升级探测破坏紧随其后的 JSON 请求体。
+                .version(HttpClient.Version.HTTP_1_1)
                 .followRedirects(HttpClient.Redirect.NEVER)
                 .build();
         JdkClientHttpRequestFactory requestFactory = new JdkClientHttpRequestFactory(httpClient);
