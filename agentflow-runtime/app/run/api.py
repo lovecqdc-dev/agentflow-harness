@@ -4,7 +4,11 @@ from fastapi import APIRouter, Header, HTTPException, Request, status
 
 from app.run.models import RunControlDecision, RunStartDecision
 from app.run.service import RunControlService, RunStartService
+from app.review.models import ReviewDecision
+from app.review.service import HumanReviewService
 from app.schemas import (
+    RuntimeReviewDecisionRequest,
+    RuntimeReviewDecisionResponse,
     RuntimeRunControlRequest,
     RuntimeRunRequest,
     RuntimeRunResponse,
@@ -50,6 +54,17 @@ def _run_control_service(request: Request) -> RunControlService:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Runtime run control service is not ready.",
+        )
+    return service
+
+
+def _human_review_service(request: Request) -> HumanReviewService:
+    """获取共享审批服务；数据库审批边界尚未就绪时拒绝请求。"""
+    service = getattr(request.app.state, "human_review_service", None)
+    if service is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Runtime human review service is not ready.",
         )
     return service
 
@@ -164,6 +179,116 @@ async def cancel_run(
             ),
         )
     _raise_control_error(result.decision, "canceled")
+
+
+@router.post(
+    "/{run_id}/reviews/{review_id}/approve",
+    response_model=RuntimeReviewDecisionResponse,
+)
+async def approve_review(
+    run_id: str,
+    review_id: int,
+    body: RuntimeReviewDecisionRequest,
+    request: Request,
+    internal_token: str | None = Header(default=None, alias="X-AgentFlow-Internal-Token"),
+) -> RuntimeReviewDecisionResponse:
+    """批准同租户待审核 Tool Call，但不在当前 HTTP 请求中执行适配器。"""
+    return await _decide_review(
+        run_id,
+        review_id,
+        body,
+        request,
+        internal_token,
+        approved=True,
+    )
+
+
+@router.post(
+    "/{run_id}/reviews/{review_id}/reject",
+    response_model=RuntimeReviewDecisionResponse,
+)
+async def reject_review(
+    run_id: str,
+    review_id: int,
+    body: RuntimeReviewDecisionRequest,
+    request: Request,
+    internal_token: str | None = Header(default=None, alias="X-AgentFlow-Internal-Token"),
+) -> RuntimeReviewDecisionResponse:
+    """驳回同租户待审核 Tool Call，并在不产生副作用的情况下终止 Run。"""
+    return await _decide_review(
+        run_id,
+        review_id,
+        body,
+        request,
+        internal_token,
+        approved=False,
+    )
+
+
+async def _decide_review(
+    run_id: str,
+    review_id: int,
+    body: RuntimeReviewDecisionRequest,
+    request: Request,
+    internal_token: str | None,
+    approved: bool,
+) -> RuntimeReviewDecisionResponse:
+    """交叉校验路径与请求体后，将审批结果映射为稳定内部 HTTP 契约。"""
+    _require_internal_token(request, internal_token)
+    if body.run_id != run_id or body.review_id != review_id:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Path identity does not match request body.",
+        )
+    service = _human_review_service(request)
+    if approved:
+        result = await service.approve(
+            body.tenant_id,
+            run_id,
+            review_id,
+            body.requested_by,
+            body.comment,
+            "INTERNAL_HTTP",
+        )
+    else:
+        result = await service.reject(
+            body.tenant_id,
+            run_id,
+            review_id,
+            body.requested_by,
+            body.comment,
+            "INTERNAL_HTTP",
+        )
+    if result.decision in {
+        ReviewDecision.APPROVED,
+        ReviewDecision.REJECTED,
+        ReviewDecision.ALREADY_APPLIED,
+    }:
+        return RuntimeReviewDecisionResponse(
+            runId=run_id,
+            reviewId=review_id,
+            reviewStatus=result.review_status or ("APPROVED" if approved else "REJECTED"),
+            runStatus=result.run_status or ("RUNNING" if approved else "FAILED"),
+            message=(
+                "Runtime committed the Human Review decision."
+                if result.decision != ReviewDecision.ALREADY_APPLIED
+                else "Runtime already applied this Human Review decision."
+            ),
+        )
+    if result.decision == ReviewDecision.NOT_FOUND:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Human Review not found.",
+        )
+    if result.decision == ReviewDecision.REVIEWER_FORBIDDEN:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Reviewer is not authorized.",
+        )
+    raise HTTPException(
+        status_code=status.HTTP_409_CONFLICT,
+        detail="Human Review cannot be decided from its current state.",
+    )
 
 
 def _raise_control_error(decision: RunControlDecision, operation: str) -> None:

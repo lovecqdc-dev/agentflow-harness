@@ -42,6 +42,29 @@ class RuntimeRunControlRequest(RuntimeRunRequest):
     )
 
 
+class RuntimeReviewDecisionRequest(RuntimeRunControlRequest):
+    """
+    内部审批请求同时携带审核单标识和长度受控的可选评论。
+
+    路径、Run 标识和 reviewId 会在路由层交叉校验，Runtime 不信任 API 拼接出的任一单独字段。
+    """
+
+    review_id: int = Field(alias="reviewId", ge=1)
+    comment: str | None = Field(default=None, max_length=2000)
+
+
+class RuntimeReviewDecisionResponse(BaseModel):
+    """返回审批事务已经提交的审核状态和 Run 状态。"""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    run_id: str = Field(alias="runId")
+    review_id: int = Field(alias="reviewId")
+    review_status: str = Field(alias="reviewStatus")
+    run_status: str = Field(alias="runStatus")
+    message: str
+
+
 class RunDispatchMessage(BaseModel):
     """
     Redis Stream 中允许出现的最小消息。

@@ -41,6 +41,7 @@
 - [x] Implement Trace Span records for the current Run execution chain.
 - [x] Implement Step, Tool Call, AgentState, and Trace query APIs.
 - [x] Implement SSE run status stream.
+- [x] Implement Human Review processing foundation.
 
 ## Phase 4: Management Console
 
@@ -53,6 +54,7 @@
 
 ## Suggested Next Codex Task
 
-Implement the Human Review processing foundation. Persist review decisions with tenant and reviewer checks, enforce
-legal `WAITING_REVIEW` transitions, resume approved governed Tool Calls through the existing asynchronous Run chain,
-reject without executing side effects, and write AgentState, Trace, and Audit evidence transactionally.
+Implement the Human Review management page. Show the current tenant's pending reviews and safe review detail,
+support approve/reject with explicit confirmation and controlled comments, refresh Run status after a decision,
+and keep JWTs, Tool inputs/outputs, prompts, idempotency keys, claims, leases, and internal service credentials out
+of URLs and browser logs.

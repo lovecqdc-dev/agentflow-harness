@@ -608,11 +608,45 @@ POST   /api/reviews/{id}/reject
 POST   /api/reviews/{id}/modify-approve
 ```
 
-审核通过请求：
+当前已实现前四个接口中的待审核列表、详情、通过和驳回；`modify-approve` 涉及重新验证修改后
+参数及二次审批语义，仍未实现，不能用普通 `approve` 绕过。
+
+待审核列表支持 `page`、`size`，返回统一分页结构。列表和详情只包含审核单、Run、Step、
+Tool Call、Tool 编码/版本、风险、状态、审批人、审批意见和时间，不返回 Tool 原始输入输出、
+幂等键、claim、租约、`review_content` 或内部令牌。只有 `SYSTEM_ADMIN`、`TENANT_ADMIN`、
+`REVIEWER` 可以访问；完整 RBAC 实现后应收敛到 `review:approve` 权限点。
+
+审核通过请求，`comment` 可选且最长 2000 字符：
 
 ```json
 {
   "comment": "确认可以执行"
+}
+```
+
+成功响应示例：
+
+```json
+{
+  "code": "0",
+  "message": "success",
+  "data": {
+    "reviewId": 101,
+    "runId": "run_001",
+    "stepNo": 2,
+    "toolCallId": 301,
+    "reviewType": "TOOL_CALL",
+    "reviewStatus": "APPROVED",
+    "toolCode": "policy_lookup",
+    "toolVersion": "1.0.0",
+    "riskLevel": "HIGH",
+    "reviewerId": "u001",
+    "reviewComment": "确认可以执行",
+    "createdAt": "2026-07-27T10:00:00",
+    "updatedAt": "2026-07-27T10:01:00",
+    "reviewedAt": "2026-07-27T10:01:00"
+  },
+  "traceId": null
 }
 ```
 
@@ -623,6 +657,11 @@ POST   /api/reviews/{id}/modify-approve
   "comment": "缺少必要材料，不允许继续执行"
 }
 ```
+
+同一结论允许幂等重试；相反结论或非 `PENDING` 审核单返回 `409 REVIEW_STATUS_INVALID`。
+无审批角色返回 `403 FORBIDDEN`，不存在和跨租户审核单统一返回 `404 NOT_FOUND`。批准成功后
+API 只重新激活原 Run 的 outbox，HTTP 请求本身不执行 Planner、Executor 或 Tool Adapter；
+驳回不重新投递。
 
 修改后通过请求：
 
@@ -688,6 +727,8 @@ X-AgentFlow-Internal-Token: <RUNTIME_INTERNAL_TOKEN>
 POST /runtime/runs/{runId}/start
 POST /runtime/runs/{runId}/resume
 POST /runtime/runs/{runId}/cancel
+POST /runtime/runs/{runId}/reviews/{reviewId}/approve
+POST /runtime/runs/{runId}/reviews/{reviewId}/reject
 ```
 
 启动 Run：
@@ -720,7 +761,8 @@ Runtime 返回已提交的状态；启动接口仍使用 `ACCEPTED`，恢复和�
 }
 ```
 
-三个接口已实现，其中 `start` 与 Redis Consumer Group 复用同一个启动服务：
+审批请求还携带与路径一致的 `reviewId` 和可选 `comment`，响应同时返回 `reviewStatus` 与
+`runStatus`。五个接口已实现，其中 `start` 与 Redis Consumer Group 复用同一个启动服务：
 
 1. 只按 `tenantId + runId` 查询并锁定 Run；
 2. 仅允许 `QUEUED → PLANNING`；
@@ -732,7 +774,11 @@ Runtime 返回已提交的状态；启动接口仍使用 `ACCEPTED`，恢复和�
 8. `resume` 仅允许 `PAUSED → RUNNING`，`RUNNING` 幂等成功，且不能恢复待审核步骤；
 9. `cancel` 执行 `CANCELING → CANCELED`，关闭未完成执行事实，`CANCELED` 幂等成功；
 10. 两个控制接口重新验证 `requestedBy` 是当前租户 ACTIVE 账户；
-11. 路径不一致返回 `400`，操作人失活返回 `403`，资源不存在返回 `404`，状态不允许返回 `409`。
+11. 审批接口重新验证 `requestedBy` 仍是同租户 ACTIVE 审批角色；
+12. 通过只保存 `REVIEW_APPROVED/READY/RUNNING` 并等待异步重新投递，驳回直接保存
+    `REVIEW_REJECTED/FAILED_TERMINAL/FAILED`，两者都不在内部 HTTP 线程调用 Tool；
+13. 路径不一致返回 `400`，操作人失活或无审批角色返回 `403`，资源不存在返回 `404`，
+    状态不允许返回 `409`。
 
 Redis Consumer 在启动事务完成后异步执行 Planner，不新增面向用户的同步规划接口。Planner 只读取
 请求租户内固定版本 Agent 配置及已绑定且启用的 Tool Contract，模型返回严格 JSON 计划后由
@@ -750,9 +796,12 @@ AgentState、Trace 与 Audit。
 
 Tool Gateway 只调用精确 `tool_code` 注册的适配器，并在有界超时后校验输出 Schema。完成事务更新
 Tool Call、步骤、满足依赖的新 READY 步骤、Run 和可观测记录。HIGH、CRITICAL、显式需审核以及
-非幂等副作用 Tool 原子进入 `WAITING_REVIEW` 且不调用适配器。当前没有新增面向用户的工具执行
-API，`POST /api/tools/{id}/test` 仍未实现；当前只显式提供默认关闭的 `policy_lookup` 生产
-Adapter，其他生产 Adapter 和 Human Review 处理仍属于后续任务。
+非幂等副作用 Tool 原子创建 `PENDING` 审核单并进入 `WAITING_REVIEW`，且不调用适配器。批准后
+同一个 Tool Call 先进入 `REVIEW_APPROVED`，由重新投递的 Run 通过 Tool Gateway 一次性领取
+`EXECUTING`；领取前再次比对 Tool 输入、版本、风险、副作用和尝试次数的审核快照，任一变化都
+失败关闭。驳回不执行副作用。当前没有新增面向用户的工具执行 API，
+`POST /api/tools/{id}/test` 仍未实现；当前只显式提供默认关闭的 `policy_lookup` 生产 Adapter，
+其他生产 Adapter 仍属于后续任务。
 
 READY 的 SYNTHESIS 步骤由独立服务领取有限租约，读取当前租户、固定 Agent 版本、活动发起账户和
 已经通过 Tool Contract 校验的成功工具输出。模型请求不包含 tools，工具输出按不可信证据处理；

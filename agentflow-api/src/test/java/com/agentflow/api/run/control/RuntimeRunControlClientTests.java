@@ -2,6 +2,7 @@ package com.agentflow.api.run.control;
 
 import com.agentflow.api.common.RunStatusInvalidException;
 import com.agentflow.api.common.RuntimeControlUnavailableException;
+import com.agentflow.api.common.ReviewStatusInvalidException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpMethod;
@@ -99,6 +100,76 @@ class RuntimeRunControlClientTests {
         assertThatThrownBy(() -> mismatchClient.cancel("default", "run_expected", "u001"))
                 .isInstanceOf(RuntimeControlUnavailableException.class);
         mismatchServer.verify();
+    }
+
+    /**
+     * 审批请求必须使用固定嵌套路径，并交叉校验 reviewId、审核状态和 Run 状态。
+     */
+    @Test
+    void sendsMinimalAuthenticatedReviewRequestAndMapsConflict() {
+        server.expect(
+                        once(),
+                        requestTo(
+                                "http://runtime.test/runs/run_review_client/"
+                                        + "reviews/91/approve"
+                        )
+                )
+                .andExpect(method(HttpMethod.POST))
+                .andExpect(header("X-AgentFlow-Internal-Token", INTERNAL_TOKEN))
+                .andExpect(content().json("""
+                        {
+                          "tenantId": "default",
+                          "runId": "run_review_client",
+                          "requestedBy": "u-reviewer",
+                          "reviewId": 91,
+                          "comment": "允许执行"
+                        }
+                        """))
+                .andRespond(withSuccess("""
+                        {
+                          "runId": "run_review_client",
+                          "reviewId": 91,
+                          "reviewStatus": "APPROVED",
+                          "runStatus": "RUNNING",
+                          "message": "approved"
+                        }
+                        """, MediaType.APPLICATION_JSON));
+
+        client.approveReview(
+                "default",
+                "run_review_client",
+                91,
+                "u-reviewer",
+                "允许执行"
+        );
+        server.verify();
+
+        RestClient.Builder conflictBuilder = RestClient.builder()
+                .baseUrl("http://runtime.test");
+        MockRestServiceServer conflictServer =
+                MockRestServiceServer.bindTo(conflictBuilder).build();
+        RuntimeRunControlProperties properties = new RuntimeRunControlProperties();
+        properties.setBaseUrl("http://runtime.test");
+        properties.setInternalToken(INTERNAL_TOKEN);
+        RuntimeRunControlClient conflictClient =
+                new RuntimeRunControlClient(conflictBuilder.build(), properties);
+        conflictServer.expect(
+                        once(),
+                        requestTo(
+                                "http://runtime.test/runs/run_review_conflict/"
+                                        + "reviews/92/reject"
+                        )
+                )
+                .andRespond(withStatus(HttpStatus.CONFLICT));
+
+        assertThatThrownBy(() -> conflictClient.rejectReview(
+                "default",
+                "run_review_conflict",
+                92,
+                "u-reviewer",
+                null
+        )).isInstanceOf(ReviewStatusInvalidException.class);
+        conflictServer.verify();
     }
 
     /**

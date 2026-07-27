@@ -68,6 +68,24 @@ public class GlobalExceptionHandler {
     }
 
     /**
+     * 将已认证但无审批权限的请求转换为统一禁止访问响应。
+     */
+    @ExceptionHandler(ForbiddenException.class)
+    @ResponseStatus(HttpStatus.FORBIDDEN)
+    public ApiResponse<Void> handleForbidden(ForbiddenException ex) {
+        return ApiResponse.error("FORBIDDEN", ex.getMessage());
+    }
+
+    /**
+     * 并发审批、相反结论或损坏的执行状态都以稳定冲突码返回，调用方不得自行绕过。
+     */
+    @ExceptionHandler(ReviewStatusInvalidException.class)
+    @ResponseStatus(HttpStatus.CONFLICT)
+    public ApiResponse<Void> handleReviewStatusInvalid(ReviewStatusInvalidException ex) {
+        return ApiResponse.error("REVIEW_STATUS_INVALID", ex.getMessage());
+    }
+
+    /**
      * Runtime 不可达或返回不可信响应时使用 503，调用方可以安全重试同一个幂等控制请求。
      */
     @ExceptionHandler(RuntimeControlUnavailableException.class)

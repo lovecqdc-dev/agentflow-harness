@@ -565,7 +565,8 @@ class PostgresToolGatewayRepository:
         """锁定同租户幂等键，供重复结果回放或过期租约恢复。"""
         return await connection.fetchrow(
             """
-            SELECT id, status, output_json, error_message, attempt_no,
+            SELECT id, tool_code, tool_version, input_json, risk_level,
+                   status, output_json, error_message, attempt_no,
                    claim_token, lease_expires_at,
                    lease_expires_at IS NOT NULL AND lease_expires_at <= NOW()
                        AS lease_expired
@@ -586,7 +587,7 @@ class PostgresToolGatewayRepository:
         existing,
         claim_token: str,
     ) -> ToolPreparation | None:
-        """回放已持久化结果；仅幂等工具允许在租约过期后使用同一幂等键重试。"""
+        """回放结果、领取一次已批准调用；租约过期恢复仍只允许幂等工具。"""
         status = existing["status"]
         if status == "SUCCEEDED":
             return ToolPreparation(
@@ -605,7 +606,68 @@ class PostgresToolGatewayRepository:
                     "WAITING_REVIEW",
                 )
             )
-        if status in {"FAILED_TERMINAL", "ARG_INVALID", "TIMEOUT"}:
+        if status == "REVIEW_APPROVED":
+            if (
+                existing["tool_code"] != contract.tool_code
+                or existing["tool_version"] != contract.tool_version
+                or self._json_value(existing["input_json"]) != locked.input_data
+                or not await self._approved_review_matches(
+                    connection,
+                    invocation.tenant_id,
+                    int(existing["id"]),
+                    contract,
+                    int(existing["attempt_no"]),
+                )
+            ):
+                return await self._reject(
+                    connection,
+                    invocation,
+                    locked,
+                    "permission_denied",
+                    "APPROVED_TOOL_GOVERNANCE_CHANGED",
+                    contract,
+                    int(existing["attempt_no"]),
+                )
+            updated = await connection.execute(
+                """
+                UPDATE tool_call_log
+                SET status = 'EXECUTING',
+                    claim_token = $3,
+                    lease_expires_at = NOW() + make_interval(secs => $4),
+                    updated_at = NOW()
+                WHERE tenant_id = $1 AND id = $2
+                  AND status = 'REVIEW_APPROVED'
+                """,
+                invocation.tenant_id,
+                int(existing["id"]),
+                claim_token,
+                contract.timeout_seconds + 10,
+            )
+            if updated != "UPDATE 1":
+                raise RuntimeError("领取已批准工具调用时发生并发冲突。")
+            await self._mark_step_running(connection, invocation)
+            await self._record_started_evidence(
+                connection,
+                invocation,
+                contract,
+                int(existing["id"]),
+                int(existing["attempt_no"]),
+            )
+            return ToolPreparation(
+                prepared_call=PreparedToolCall(
+                    call_id=int(existing["id"]),
+                    claim_token=claim_token,
+                    attempt_no=int(existing["attempt_no"]),
+                    invocation=invocation,
+                    contract=contract,
+                )
+            )
+        if status in {
+            "FAILED_TERMINAL",
+            "ARG_INVALID",
+            "TIMEOUT",
+            "REVIEW_REJECTED",
+        }:
             return ToolPreparation(
                 result=self._result(
                     ToolExecutionStatus.FAILED_TERMINAL,
@@ -678,6 +740,40 @@ class PostgresToolGatewayRepository:
             int(existing["attempt_no"]),
         )
 
+    @staticmethod
+    async def _approved_review_matches(
+        connection,
+        tenant_id: str,
+        tool_call_id: int,
+        contract: ToolContract,
+        attempt_no: int,
+    ) -> bool:
+        """
+        确认批准结论仍对应相同风险治理快照。
+
+        Tool Config 当前仍允许同版本更新，因此不能只比较 version。这里同时比较审核时保存的风险、
+        副作用和尝试次数；任一变化都失败关闭并要求创建新的执行事实，不能沿用旧批准。
+        """
+        row = await connection.fetchrow(
+            """
+            SELECT review_status, review_content
+            FROM human_review
+            WHERE tenant_id = $1 AND tool_call_id = $2
+            """,
+            tenant_id,
+            tool_call_id,
+        )
+        if row is None or row["review_status"] != "APPROVED":
+            return False
+        content = PostgresToolGatewayRepository._json_value(row["review_content"])
+        return isinstance(content, dict) and content == {
+            "toolCode": contract.tool_code,
+            "toolVersion": contract.tool_version,
+            "riskLevel": contract.risk_level,
+            "sideEffect": contract.side_effect,
+            "attemptNo": attempt_no,
+        }
+
     async def _hold_for_review(
         self,
         connection,
@@ -686,7 +782,7 @@ class PostgresToolGatewayRepository:
         contract: ToolContract,
         attempt_no: int,
     ) -> ToolPreparation:
-        """持久化等待审核状态，但不创建审核工作流或调用适配器。"""
+        """持久化待审核调用和审核单，不创建执行 claim，也不调用适配器。"""
         call_id = await connection.fetchval(
             """
             INSERT INTO tool_call_log
@@ -708,6 +804,31 @@ class PostgresToolGatewayRepository:
             attempt_no,
             json.dumps(locked.input_data, ensure_ascii=False),
             contract.risk_level,
+        )
+        await connection.execute(
+            """
+            INSERT INTO human_review
+            (tenant_id, run_id, step_no, tool_call_id, review_type,
+             review_status, review_content, created_at, updated_at)
+            VALUES ($1, $2, $3, $4, 'TOOL_CALL', 'PENDING', $5::jsonb,
+                    NOW(), NOW())
+            ON CONFLICT (tenant_id, tool_call_id) DO UPDATE
+            SET updated_at = human_review.updated_at
+            """,
+            invocation.tenant_id,
+            invocation.run_id,
+            invocation.step_no,
+            call_id,
+            json.dumps(
+                {
+                    "toolCode": contract.tool_code,
+                    "toolVersion": contract.tool_version,
+                    "riskLevel": contract.risk_level,
+                    "sideEffect": contract.side_effect,
+                    "attemptNo": attempt_no,
+                },
+                ensure_ascii=False,
+            ),
         )
         await connection.execute(
             """
@@ -1283,7 +1404,12 @@ class PostgresToolGatewayRepository:
              output_json, status, error_message)
             VALUES ($1, $2, $3, $4, 'TOOL_CALL', 'Tool Gateway',
                     $5::jsonb, $6, $7)
-            ON CONFLICT (run_id, span_id) DO NOTHING
+            ON CONFLICT (run_id, span_id) DO UPDATE
+            SET output_json = EXCLUDED.output_json,
+                status = EXCLUDED.status,
+                error_message = EXCLUDED.error_message
+            WHERE trace_span.tenant_id = EXCLUDED.tenant_id
+              AND trace_span.status = 'REVIEW_APPROVED'
             """,
             invocation.tenant_id,
             invocation.run_id,

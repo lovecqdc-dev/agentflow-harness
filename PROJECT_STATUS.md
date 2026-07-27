@@ -54,6 +54,10 @@ Phase 3: Agent Run chain foundation.
 - Integrated authenticated fetch-based SSE into the Run workspace without placing JWTs in URLs, including current-step display, bounded reconnect backoff, lifecycle cleanup, and five-second polling fallback.
 - Updated Nginx to preserve the Run events API path, disable proxy buffering, and keep the upstream connection alive beyond the configured SSE lifetime.
 - Added SSE integration coverage for initial/terminal events, sensitive-field omission, JWT enforcement, cross-tenant concealment/audit, and per-user connection limits.
+- Implemented the Human Review processing foundation with tenant-scoped pending/detail APIs, reviewer-role checks in both API and Runtime, service-token-protected approve/reject contracts, and concealed cross-tenant access.
+- Added one-review-per-Tool-Call persistence, transactional `PENDING → APPROVED/REJECTED` decisions, legal Run/Step/Tool Call transition enforcement, and same-decision idempotency without opposite-decision overwrite.
+- Approved Tool Calls now return to the reliable asynchronous Run chain as `REVIEW_APPROVED → EXECUTING`; rejected calls terminate without creating a Tool claim or invoking an adapter.
+- Added Human Review AgentState, Tool Trace, and user/system Audit evidence in the same PostgreSQL transaction as each decision, without copying raw Tool inputs, outputs, comments, prompts, credentials, or internal tokens into Trace/Audit.
 - Validated the Web console through a production build and browser interaction at 1440px and 390px widths, including login, Run lookup, all detail tabs, session restoration, logout, and horizontal-overflow checks.
 - Validated the Runtime consumer against real PostgreSQL and Redis: the test Run reached `PLANNING`, Trace/Audit were persisted once, and the Consumer Group had no Pending message.
 - Validated the Planner in isolated real PostgreSQL and Redis containers with a controlled model endpoint: the Run reached `PLAN_READY`, two steps and both Planner/state Trace records were persisted, Audit was written once, and Redis Pending was empty.
@@ -63,6 +67,7 @@ Phase 3: Agent Run chain foundation.
 - Validated Tool Gateway against isolated real PostgreSQL: the low-risk path called the adapter once and succeeded, duplicate execution was suppressed, a forged idempotency key was rejected without modifying the original call, HIGH risk stopped at `WAITING_REVIEW`, invalid input failed before adapter execution, and Tool Call/AgentState/Trace/Audit records were consistent.
 - Validated `policy_lookup` against a controlled local fake upstream, covering exact request path and headers, typed payload normalization, strict response parsing, retryable/permanent status mapping, redirect rejection, response-size limits, malformed output, invalid input, network failure, secret-safe errors, and explicit registry enablement.
 - Validated Run control through Runtime repository/API tests and Spring API integration tests, covering internal-token enforcement, requester identity, tenant concealment, legal-state checks, resume redispatch, cancel cleanup, idempotency, Runtime-unavailable handling, and terminal Pending acknowledgement.
+- Validated Human Review through Runtime repository/API tests and Spring API integration tests, covering role and tenant enforcement, safe response projection, approve redispatch, reject-without-redispatch, idempotency, stable conflicts, and transactional evidence.
 - Validated the Tool Call database upgrade twice, including claim columns and the tenant idempotency unique index.
 - Validated Synthesis against isolated real PostgreSQL: success, retry-then-success, stale-claim rejection, Schema mismatch failure, and AgentState/Trace/Audit counts all matched persisted state.
 - Validated the Redis 7 Consumer Group heartbeat Lua against an isolated real Redis instance.
@@ -75,12 +80,12 @@ Phase 3: Agent Run chain foundation.
 ## Not Started
 
 - Additional concrete governed Tool adapters.
-- AgentState snapshots for Human Review and timeout paths.
+- AgentState snapshots for timeout paths.
 - Structured Output automatic repair and failure diagnosis beyond the implemented strict validation.
 - Policy application example Agent.
 - File upload and document indexing.
 - Eval Harness.
-- Human Review.
+- Human Review management pages, modified approval, and review expiry.
 - Memory Guard.
 - Full RBAC and tenant isolation.
 

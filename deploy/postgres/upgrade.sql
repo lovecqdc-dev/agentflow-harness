@@ -126,3 +126,18 @@ ON tool_call_log (tenant_id, idempotency_key);
 
 CREATE INDEX IF NOT EXISTS idx_tool_call_log_tenant_run_step
 ON tool_call_log (tenant_id, run_id, step_no, attempt_no);
+
+-- Human Review 处理需要更新时间、每个 Tool Call 唯一审核单和租户状态列表索引。
+ALTER TABLE human_review ADD COLUMN IF NOT EXISTS updated_at TIMESTAMP DEFAULT NOW();
+
+UPDATE human_review
+SET updated_at = COALESCE(updated_at, reviewed_at, created_at, NOW())
+WHERE updated_at IS NULL;
+
+ALTER TABLE human_review ALTER COLUMN updated_at SET NOT NULL;
+
+CREATE UNIQUE INDEX IF NOT EXISTS uk_human_review_tenant_tool_call
+ON human_review (tenant_id, tool_call_id);
+
+CREATE INDEX IF NOT EXISTS idx_human_review_tenant_status
+ON human_review (tenant_id, review_status, created_at, id);

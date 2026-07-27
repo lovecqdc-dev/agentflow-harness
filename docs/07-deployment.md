@@ -225,9 +225,10 @@ docker exec -i agentflow-postgres \
   < deploy/postgres/upgrade.sql
 ```
 
-该脚本只添加缺失的 Output Schema、Agent Run、Planner、AgentState、Tool Call 和 Synthesis
-租约字段及索引；历史 Tool Call 的幂等键会按稳定规则补齐，不删除业务记录。执行成功后再重建
-`agentflow-api` 和 `agentflow-runtime` 容器。
+该脚本只添加缺失的 Output Schema、Agent Run、Planner、AgentState、Tool Call、Human Review
+和 Synthesis 字段及索引；历史 Tool Call 的幂等键会按稳定规则补齐，不删除业务记录。Human
+Review 升级会补齐 `updated_at`、每个 Tool Call 唯一审核单约束和租户状态索引。执行成功后再
+重建 `agentflow-api` 和 `agentflow-runtime` 容器。
 
 访问地址：
 

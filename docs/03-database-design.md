@@ -404,9 +404,25 @@ CREATE TABLE IF NOT EXISTS human_review (
     reviewer_id VARCHAR(64),
     review_comment TEXT,
     created_at TIMESTAMP DEFAULT NOW(),
-    reviewed_at TIMESTAMP
+    updated_at TIMESTAMP DEFAULT NOW(),
+    reviewed_at TIMESTAMP,
+    UNIQUE (tenant_id, tool_call_id)
 );
+
+CREATE INDEX IF NOT EXISTS idx_human_review_tenant_status
+ON human_review (tenant_id, review_status, created_at, id);
 ```
+
+当前 Tool Gateway 在把高风险调用推进到 `WAITING_REVIEW` 的同一事务中创建一条 `PENDING`
+审核单。每个 `tenant_id + tool_call_id` 只允许一条审核单，避免重复消费生成多份可相互冲突的
+结论。`review_content` 只保存 Tool 编码、版本、风险、是否有副作用和尝试次数等治理元数据，
+不复制用户任务、Prompt、凭据或原始 Tool 输入。
+
+审核通过时，审核单变为 `APPROVED`，Tool Call 变为 `REVIEW_APPROVED`，步骤恢复为 `READY`，
+Run 恢复为 `RUNNING`；真正执行仍由 outbox 和 Redis 异步链重新进入 Tool Gateway 后领取
+`EXECUTING` 租约。审核驳回时，审核单和 Tool Call 分别进入 `REJECTED`、`REVIEW_REJECTED`，
+步骤和 Run 原子进入 `FAILED_TERMINAL`、`FAILED`，不会创建执行 claim。两条路径都在同一
+PostgreSQL 事务中保存 AgentState、Trace 和 Audit。
 
 ## 14. eval_dataset
 

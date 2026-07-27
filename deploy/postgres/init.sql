@@ -254,8 +254,13 @@ CREATE TABLE IF NOT EXISTS human_review (
     reviewer_id VARCHAR(64),
     review_comment TEXT,
     created_at TIMESTAMP DEFAULT NOW(),
-    reviewed_at TIMESTAMP
+    updated_at TIMESTAMP DEFAULT NOW(),
+    reviewed_at TIMESTAMP,
+    UNIQUE (tenant_id, tool_call_id)
 );
+
+CREATE INDEX IF NOT EXISTS idx_human_review_tenant_status
+ON human_review (tenant_id, review_status, created_at, id);
 
 CREATE TABLE IF NOT EXISTS eval_dataset (
     id BIGSERIAL PRIMARY KEY,

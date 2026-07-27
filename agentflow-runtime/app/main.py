@@ -13,6 +13,8 @@ from app.executor.service import ExecutorService
 from app.planner.client import OpenAICompatiblePlannerClient
 from app.planner.repository import PostgresPlannerRepository
 from app.planner.service import PlannerService
+from app.review.repository import PostgresHumanReviewRepository
+from app.review.service import HumanReviewService
 from app.run.api import router as run_router
 from app.run.consumer import RedisRunConsumer
 from app.run.repository import (
@@ -81,6 +83,9 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
             control_service = RunControlService(
                 PostgresRunControlRepository(pool)
             )
+            human_review_service = HumanReviewService(
+                PostgresHumanReviewRepository(pool)
+            )
             http_client = httpx.AsyncClient(
                 timeout=httpx.Timeout(runtime_settings.planner_request_timeout_seconds)
             )
@@ -127,6 +132,7 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
             )
             runtime_app.state.run_start_service = start_service
             runtime_app.state.run_control_service = control_service
+            runtime_app.state.human_review_service = human_review_service
             runtime_app.state.planner_service = planner_service
             runtime_app.state.tool_gateway = tool_gateway
             runtime_app.state.tool_adapter_registry = tool_registry
@@ -155,6 +161,7 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
     runtime_app.state.settings = runtime_settings
     runtime_app.state.run_start_service = None
     runtime_app.state.run_control_service = None
+    runtime_app.state.human_review_service = None
     runtime_app.state.planner_service = None
     runtime_app.state.tool_gateway = None
     runtime_app.state.tool_adapter_registry = None

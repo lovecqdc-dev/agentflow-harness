@@ -7,6 +7,8 @@ import asyncpg
 from app.executor.models import StepExecutionDecision
 from app.executor.repository import PostgresExecutorRepository
 from app.executor.service import ExecutorService
+from app.review.models import ReviewDecision
+from app.review.repository import PostgresHumanReviewRepository
 from app.tools.gateway import GovernedToolGateway
 from app.tools.models import ToolExecutionStatus, ToolInvocation
 from app.tools.policy import ToolGatewayPolicy
@@ -184,6 +186,13 @@ async def main() -> None:
             "smoke_high_tool",
             {"companyId": "company_002"},
         )
+        await _insert_run(
+            connection,
+            high_agent,
+            "run_gateway_reject",
+            "smoke_high_tool",
+            {"companyId": "company_rejected"},
+        )
 
         invalid_agent = await _insert_agent(connection, "smoke_invalid_agent")
         invalid_tool = await _insert_tool(
@@ -228,9 +237,64 @@ async def main() -> None:
         "default",
         "run_gateway_high",
     )
+    reject_wait_result = await executor.execute_next_tool_step(
+        "default",
+        "run_gateway_reject",
+    )
     invalid_result = await executor.execute_next_tool_step(
         "default",
         "run_gateway_invalid",
+    )
+    async with pool.acquire() as connection:
+        approved_review_id = int(
+            await connection.fetchval(
+                """
+                SELECT id
+                FROM human_review
+                WHERE tenant_id = 'default' AND run_id = 'run_gateway_high'
+                """
+            )
+        )
+        rejected_review_id = int(
+            await connection.fetchval(
+                """
+                SELECT id
+                FROM human_review
+                WHERE tenant_id = 'default' AND run_id = 'run_gateway_reject'
+                """
+            )
+        )
+    review_repository = PostgresHumanReviewRepository(pool)
+    approved_decision = await review_repository.decide(
+        "default",
+        "run_gateway_high",
+        approved_review_id,
+        "u001",
+        "smoke approve",
+        approved=True,
+        source="SMOKE",
+    )
+    approved_execution = await executor.execute_next_tool_step(
+        "default",
+        "run_gateway_high",
+    )
+    repeated_approval = await review_repository.decide(
+        "default",
+        "run_gateway_high",
+        approved_review_id,
+        "u001",
+        "smoke approve",
+        approved=True,
+        source="SMOKE",
+    )
+    rejected_decision = await review_repository.decide(
+        "default",
+        "run_gateway_reject",
+        rejected_review_id,
+        "u001",
+        "smoke reject",
+        approved=False,
+        source="SMOKE",
     )
 
     async with pool.acquire() as connection:
@@ -293,30 +357,67 @@ async def main() -> None:
             WHERE tenant_id = 'default' AND run_id = 'run_gateway_low'
             """
         )
+        approved_call_status = await connection.fetchval(
+            """
+            SELECT status
+            FROM tool_call_log
+            WHERE tenant_id = 'default' AND run_id = 'run_gateway_high'
+            """
+        )
+        rejected_call_status = await connection.fetchval(
+            """
+            SELECT status
+            FROM tool_call_log
+            WHERE tenant_id = 'default' AND run_id = 'run_gateway_reject'
+            """
+        )
+        review_audit_count = int(
+            await connection.fetchval(
+                """
+                SELECT COUNT(*)
+                FROM audit_log
+                WHERE resource_type = 'HUMAN_REVIEW'
+                  AND resource_id IN ($1, $2)
+                """,
+                str(approved_review_id),
+                str(rejected_review_id),
+            )
+        )
 
     assert low_result.decision == StepExecutionDecision.SUCCEEDED
     assert forged_result.status == ToolExecutionStatus.FAILED_TERMINAL
     assert duplicate_result.decision == StepExecutionDecision.INVALID_STATE
     assert high_result.decision == StepExecutionDecision.WAITING_REVIEW
+    assert reject_wait_result.decision == StepExecutionDecision.WAITING_REVIEW
     assert invalid_result.decision == StepExecutionDecision.FAILED_TERMINAL
-    assert adapter.calls == 1
+    assert approved_decision.decision == ReviewDecision.APPROVED
+    assert approved_execution.decision == StepExecutionDecision.SUCCEEDED
+    assert repeated_approval.decision == ReviewDecision.ALREADY_APPLIED
+    assert rejected_decision.decision == ReviewDecision.REJECTED
+    assert adapter.calls == 2
     assert {row["run_id"]: row["status"] for row in rows} == {
         "run_gateway_forged": "FAILED",
-        "run_gateway_high": "WAITING_REVIEW",
+        "run_gateway_high": "SUCCEEDED",
         "run_gateway_invalid": "FAILED",
         "run_gateway_low": "SUCCEEDED",
+        "run_gateway_reject": "FAILED",
     }
-    assert call_count == 4
-    assert snapshot_count == 5
-    assert trace_count == 4
-    assert audit_count == 5
+    assert call_count == 5
+    assert snapshot_count == 10
+    assert trace_count == 5
+    assert audit_count == 8
     assert forged_key == "run_gateway_forged:1:1"
     assert low_call_status == "SUCCEEDED"
+    assert approved_call_status == "SUCCEEDED"
+    assert rejected_call_status == "REVIEW_REJECTED"
+    assert review_audit_count == 2
 
     print("LOW_RESULT=SUCCEEDED")
     print("FORGED_IDEMPOTENCY=REJECTED")
     print("DUPLICATE_RESULT=INVALID_STATE")
     print("HIGH_RESULT=WAITING_REVIEW")
+    print("HIGH_APPROVAL=SUCCEEDED")
+    print("HIGH_REJECTION=FAILED_WITHOUT_ADAPTER")
     print("INVALID_RESULT=FAILED_TERMINAL")
     print(f"ADAPTER_CALLS={adapter.calls}")
     print(f"TOOL_CALL_COUNT={call_count}")

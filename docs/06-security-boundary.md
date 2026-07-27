@@ -146,8 +146,8 @@ audit:view
     Audit；治理证据没有持久化时不得调用适配器。
 17. 适配器只能按精确 `tool_code` 注册，未注册工具失败关闭，禁止回退到通用 HTTP、SQL、文件或
     Shell 执行器。
-18. HIGH、CRITICAL、显式需审核和非幂等副作用工具必须进入 `WAITING_REVIEW`，当前未实现审核
-    处理接口前绝不能自动执行。
+18. HIGH、CRITICAL、显式需审核和非幂等副作用工具必须创建唯一 `PENDING` 审核单并进入
+    `WAITING_REVIEW`；审核结论提交前绝不能自动执行。
 19. 每次自动调用必须携带确定性幂等键和有限租约；租约过期恢复仅适用于幂等 Tool，完成事务必须
     校验 claim token。
 20. 工具输出必须先通过 output_schema；如果该输出会直接完成 Run，还必须通过 Agent Output
@@ -176,6 +176,15 @@ audit:view
     Prompt、Tool 参数、错误详情、用户身份、Token 或密钥。
 32. Web 不得把 JWT 放入 SSE URL。由于原生 EventSource 无法设置 Authorization，请使用同源
     fetch 流，并同时接受事件流和统一 JSON 错误响应。
+33. 公共审批接口必须同时校验 JWT 当前用户、租户和审批角色；Runtime 还必须从 `user_account`
+    重新确认 `requestedBy` 是同租户 ACTIVE 的 `SYSTEM_ADMIN`、`TENANT_ADMIN` 或 `REVIEWER`。
+34. 审批事务必须锁定并核对同一 `Run + Step + Tool Call + Human Review`，只有
+    `WAITING_REVIEW + WAITING_REVIEW + REVIEW_REQUIRED + PENDING` 可以提交第一份结论。
+35. 批准不得在审批 HTTP 请求中调用适配器，只能把精确 Tool Call 标记为 `REVIEW_APPROVED`，
+    再通过可靠异步链领取；Tool 输入、版本、风险、副作用或尝试次数与审核快照不一致时必须
+    失败关闭。
+36. 驳回必须在不创建 claim 的情况下终止 Tool Call、Step 和 Run；审批响应、Trace 和 Audit
+    不得复制 Tool 原始输入输出、Prompt、凭据、幂等键或内部令牌。
 33. SSE 必须设置实例总连接、同租户用户连接、连接寿命和心跳边界；容量不足返回 429，客户端
     使用普通租户范围状态轮询降级。
 

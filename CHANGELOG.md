@@ -4,6 +4,9 @@
 
 ### Changed
 
+- High-risk Tool Calls now create one tenant-scoped pending Human Review record and can only continue after an immutable reviewer decision.
+- Approved reviews restore the exact Tool Call through the existing PostgreSQL outbox and Redis asynchronous chain; rejected reviews terminate without creating an execution claim or invoking an adapter.
+- Existing PostgreSQL volumes now receive `human_review.updated_at`, a tenant/Tool-Call unique review constraint, and a tenant/status listing index through the idempotent upgrade script.
 - The Run workspace now prefers authenticated SSE state updates and retains five-second polling during stream failures, capacity limits, proxy incompatibility, or reconnect backoff.
 - Regular Run status responses now include the safe `currentStepNo` field so polling fallback and SSE render the same progress indicator.
 - Nginx now routes the real `/api/runs/{runId}/events` endpoint without buffering and keeps the upstream connection open beyond the configured stream lifetime.
@@ -32,6 +35,9 @@
 
 ### Added
 
+- JWT-protected, tenant-scoped `GET /api/reviews/pending`, `GET /api/reviews/{id}`, `POST /api/reviews/{id}/approve`, and `POST /api/reviews/{id}/reject` endpoints with reviewer-role checks and sensitive-field-minimized responses.
+- Service-token-protected Runtime Human Review contracts that revalidate the ACTIVE reviewer and atomically persist review, Run, Step, Tool Call, AgentState, Trace, and Audit facts.
+- Human Review unit and integration coverage for authentication, reviewer roles, tenant concealment, safe projections, approve redispatch, rejection without redispatch, idempotency, and stable state conflicts.
 - JWT-protected, tenant-scoped `GET /api/runs/{runId}/events` with PostgreSQL latest-state snapshots, unified SSE data envelopes, deterministic event IDs, heartbeats, terminal completion, and cross-tenant rejection audit.
 - Grouped SSE polling with no per-connection worker thread, plus configurable instance/user capacity, connection lifetime, heartbeat, database poll, and client reconnect bounds.
 - Fetch-based browser SSE parsing with Authorization headers, incremental network-chunk handling, event-size limits, Last-Event-ID reconnects, current-step updates, lifecycle cancellation, bounded backoff, and polling fallback.

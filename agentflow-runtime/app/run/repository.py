@@ -399,18 +399,6 @@ class PostgresRunControlRepository:
         """
         async with self._pool.acquire() as connection:
             async with connection.transaction():
-                await connection.fetch(
-                    """
-                    SELECT id
-                    FROM tool_call_log
-                    WHERE tenant_id = $1 AND run_id = $2
-                      AND status IN ('EXECUTING', 'REVIEW_REQUIRED')
-                    ORDER BY id
-                    FOR UPDATE
-                    """,
-                    tenant_id,
-                    run_id,
-                )
                 run_row = await self._lock_run(connection, tenant_id, run_id)
                 if run_row is None:
                     await self._record_audit(
@@ -425,6 +413,18 @@ class PostgresRunControlRepository:
                         None,
                     )
                     return RunControlResult(RunControlDecision.NOT_FOUND, None)
+                await connection.fetch(
+                    """
+                    SELECT id
+                    FROM tool_call_log
+                    WHERE tenant_id = $1 AND run_id = $2
+                      AND status IN ('EXECUTING', 'REVIEW_REQUIRED', 'REVIEW_APPROVED')
+                    ORDER BY id
+                    FOR UPDATE
+                    """,
+                    tenant_id,
+                    run_id,
+                )
                 if not await self._is_active_requester(
                     connection,
                     tenant_id,
@@ -663,7 +663,7 @@ class PostgresRunControlRepository:
                 error_message = 'RUN_CANCELED',
                 updated_at = NOW()
             WHERE tenant_id = $1 AND run_id = $2
-              AND status IN ('EXECUTING', 'REVIEW_REQUIRED')
+              AND status IN ('EXECUTING', 'REVIEW_REQUIRED', 'REVIEW_APPROVED')
             """,
             tenant_id,
             run_id,
@@ -685,7 +685,7 @@ class PostgresRunControlRepository:
                 error_message = COALESCE(error_message, 'RUN_CANCELED')
             WHERE tenant_id = $1 AND run_id = $2
               AND span_type IN ('TOOL_CALL', 'SYNTHESIS')
-              AND status IN ('RUNNING', 'WAITING_REVIEW')
+              AND status IN ('RUNNING', 'WAITING_REVIEW', 'REVIEW_APPROVED')
             """,
             tenant_id,
             run_id,

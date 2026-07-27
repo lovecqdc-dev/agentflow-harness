@@ -71,7 +71,9 @@ SYNTHESIS 使用相同 Step 状态，但不进入 Tool Gateway：准备事务以
 通过后，完成事务同时推进步骤和 Run 到 `SUCCEEDED`。临时供应商故障进入 `FAILED_RETRYABLE`，
 超出预算或契约失败进入 `FAILED_TERMINAL/FAILED`。每次 Tool 和 Synthesis 状态变更同步写入
 AgentState、Trace 和 Audit。普通 `PAUSED → RUNNING` 恢复及 Run 取消已经实现；审核通过/驳回
-仍未实现，`WAITING_REVIEW` 不能由普通恢复接口绕过。
+也已实现独立事务边界，`WAITING_REVIEW` 仍不能由普通恢复接口绕过。通过后先保存
+`REVIEW_APPROVED/READY/RUNNING`，再通过可靠 outbox 异步重新进入 Tool Gateway；驳回直接进入
+`REVIEW_REJECTED/FAILED_TERMINAL/FAILED`，不创建执行租约。
 
 ## 4. Agent Step 状态
 
@@ -128,7 +130,9 @@ stateDiagram-v2
 | TIMEOUT | 超时 |
 
 当前数据库对一次尝试保存一个 `tool_call_log` 事实行。输入校验失败直接保存 `ARG_INVALID`，需审核
-保存 `REVIEW_REQUIRED`，允许执行则在适配器前保存 `EXECUTING`，完成后更新为
+保存 `REVIEW_REQUIRED`；审批通过先保存 `REVIEW_APPROVED`，重新投递后由 Tool Gateway 将同一行
+领取为 `EXECUTING`；审批驳回保存 `REVIEW_REJECTED`。自动允许执行则在适配器前直接保存
+`EXECUTING`，完成后更新为
 `SUCCEEDED`、`FAILED_RETRYABLE` 或 `FAILED_TERMINAL`。`CREATED`、`ARG_VALIDATING` 和
 `OUTPUT_VALIDATING` 是逻辑阶段，不额外创建可被并发观察的短暂数据库行。调用租约过期后，只有
 幂等工具可以使用同一个 idempotency key 恢复。Run 取消时，尚处于 `EXECUTING` 或
@@ -168,6 +172,10 @@ stateDiagram-v2
 | MODIFIED_APPROVED | 修改后通过 |
 | EXPIRED | 超时未审核 |
 | CANCELED | 任务取消 |
+
+当前基础闭环在 Tool Gateway 阻断事务中直接创建可观察的 `PENDING` 审核单，不暴露短暂
+`CREATED` 行。`APPROVED` 和 `REJECTED` 是不可互相覆盖的终结结论；相同结论可幂等重试。
+`MODIFIED_APPROVED`、`EXPIRED` 尚未实现。
 
 ```mermaid
 stateDiagram-v2
