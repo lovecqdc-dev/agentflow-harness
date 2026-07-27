@@ -219,7 +219,9 @@ PUT    /api/tools/{id}
 POST   /api/tools/{id}/disable
 ```
 
-当前接口仅管理 Tool Contract，不执行工具。`POST /api/tools/{id}/test` 由后续 Tool Gateway 实现，`GET /api/tools/{id}/calls` 由 Tool Call Log 与 Trace 任务实现。
+当前接口仅管理 Tool Contract，不执行工具。Runtime Tool Gateway 已用于 Run 内部单步执行，但
+`POST /api/tools/{id}/test` 尚未实现；`GET /api/tools/{id}/calls` 由后续 Tool Call Log 与 Trace
+查询任务实现。
 
 创建 Tool 请求：
 
@@ -322,6 +324,10 @@ POST   /api/output-schemas/{id}/disable
 POST   /api/runs
 GET    /api/runs
 GET    /api/runs/{runId}
+GET    /api/runs/{runId}/steps
+GET    /api/runs/{runId}/tool-calls
+GET    /api/runs/{runId}/state-snapshots
+GET    /api/runs/{runId}/traces
 POST   /api/runs/{runId}/pause
 POST   /api/runs/{runId}/resume
 POST   /api/runs/{runId}/cancel
@@ -358,7 +364,7 @@ GET    /api/runs/{runId}/events
 }
 ```
 
-当前已实现 `POST /api/runs` 与 `GET /api/runs/{runId}`。创建只接受当前租户已发布的 Agent，保存用户任务、可选 JSON 对象输入和 Agent 版本快照；响应不回显任务与输入。服务通过显式状态机在同一事务中记录 `CREATED → QUEUED`，同时写最小状态 Trace、审计记录和 PostgreSQL outbox。事务提交后，后台发布器把只含租户和 Run 标识的事件异步写入租户隔离 Redis Stream；Redis 失败不会回滚已经创建的 Run，而是保留 outbox 并延迟重试。状态查询只读取当前租户的 Run，缺失和跨租户 `runId` 均返回 `NOT_FOUND` 并写失败审计；成功响应复用创建接口的脱敏 Run 元数据，不会复制高频轮询审计。创建请求不会同步调用 Runtime、Planner、Executor 或 Tool Gateway；Runtime 消费、`QUEUED → PLANNING`、状态机控制接口、Trace 明细和 SSE 仍由后续 Agent Run 链路任务实现。
+当前已实现 `POST /api/runs`、`GET /api/runs/{runId}` 和四个分页明细接口。创建只接受当前租户已发布的 Agent，保存用户任务、可选 JSON 对象输入和 Agent 版本快照；响应不回显任务与输入。服务通过显式状态机在同一事务中记录 `CREATED → QUEUED`，同时写最小状态 Trace、审计记录和 PostgreSQL outbox。事务提交后，后台发布器把只含租户和 Run 标识的事件异步写入租户隔离 Redis Stream；Redis 失败不会回滚已经创建的 Run，而是保留 outbox 并延迟重试。Runtime Consumer Group 已实现异步消费并原子推进 `QUEUED → PLANNING`，随后执行 Planner 并持久化 `PLAN_READY/FAILED`，再由 Executor 原子推进到 `RUNNING` 并保存首次 AgentState。进入 `RUNNING` 后，消费者在有界操作次数内持续从 PostgreSQL 重选步骤：TOOL 只经过 Tool Gateway，SYNTHESIS 只经过无工具模型客户端并在后端校验最终 Output Schema。消息处理期间原子续租 Redis Pending 所有权；等待审核和终态持久化后确认消息，基础设施故障、有效调用租约和状态并发保留 Pending。状态和明细查询只读取当前租户的 Run；缺失和跨租户 `runId` 均返回 `NOT_FOUND` 并写失败审计，成功轮询不重复写入低价值审计。创建 HTTP 请求不会同步执行 Runtime、Planner、Executor、Tool Gateway 或 Synthesis；状态机控制接口和 SSE 仍由后续 Agent Run 链路任务实现。
 
 状态查询响应：
 
@@ -378,32 +384,42 @@ GET    /api/runs/{runId}/events
 }
 ```
 
-## 11. Trace 接口
+## 11. Run 执行明细接口
 
 ```text
-GET /api/runs/{runId}/trace
-GET /api/runs/{runId}/steps
-GET /api/runs/{runId}/tool-calls
-GET /api/runs/{runId}/states
+GET /api/runs/{runId}/steps?page=0&size=20
+GET /api/runs/{runId}/tool-calls?page=0&size=20
+GET /api/runs/{runId}/state-snapshots?page=0&size=20
+GET /api/runs/{runId}/traces?page=0&size=20
 ```
 
-Trace 响应示例：
+所有明细接口要求 Bearer JWT。`page` 从 0 开始，默认为 0；`size` 默认为 20，范围为
+1 到 100。父 Run 和每一条明细 SQL 都按当前 `tenant_id + run_id` 查询，跨租户资源与
+不存在资源返回相同的 `NOT_FOUND`。
+
+分页响应统一为：
 
 ```json
 {
-  "runId": "run_001",
-  "spans": [
-    {
-      "spanId": "span_001",
-      "parentSpanId": null,
-      "spanType": "RUN",
-      "spanName": "Policy Agent Run",
-      "status": "SUCCESS",
-      "durationMs": 1024
-    }
-  ]
+  "code": "0",
+  "message": "success",
+  "data": {
+    "items": [],
+    "page": 0,
+    "size": 20,
+    "total": 0
+  },
+  "traceId": null
 }
 ```
+
+响应字段遵守最小公开原则：
+
+1. Step 只返回编号、类型、名称、Tool 编码、依赖、必要性、状态、重试计数、稳定失败原因和时间，不返回 `input_json`、`input_source`、`expected_output`、claim token 或租约。
+2. Tool Call 只返回 Tool、版本、尝试、状态、风险、审核标志、耗时、稳定失败原因和时间，不返回原始输入输出、幂等键、claim token 或租约。
+3. AgentState 返回 Runtime 版本化的最小调度状态和 Tool Call 引用，不得复制用户任务、Prompt、Tool 原始输入输出或凭据。
+4. Trace 不返回 `input_json`；`metadata` 来自 Runtime 受控的状态、尝试和计量字段，不得写入原始 Prompt、证据、模型响应或最终业务输出。
+5. 请求参数校验和服务端异常使用固定错误消息；历史 JSON 损坏或超出安全响应上限时返回固定 `INTERNAL_ERROR`，不得把密码、请求 DTO、SQL、连接信息或原始持久化值返回给客户端。
 
 ## 12. 人工审核接口
 
@@ -482,7 +498,14 @@ file=<binary>
 
 ## 15. Runtime 内部接口
 
-Runtime 接口只供 agentflow-api 调用，不直接暴露给普通用户。
+Runtime Run 接口只供内部服务调用。通过 Nginx 访问时路径为 `/runtime/runs/**`，Nginx 会去掉
+`/runtime` 前缀后转发到 Runtime 的 `/runs/**`。除健康检查外，Run 接口必须携带：
+
+```text
+X-AgentFlow-Internal-Token: <RUNTIME_INTERNAL_TOKEN>
+```
+
+令牌从环境变量读取，至少 32 个字符，不得写入代码、普通用户 JWT、响应或日志。
 
 ```text
 POST /runtime/runs/{runId}/start
@@ -505,9 +528,45 @@ Runtime 返回：
 {
   "runId": "run_001",
   "status": "ACCEPTED",
-  "message": "runtime accepted"
+  "message": "Runtime accepted the Run and moved it to PLANNING."
 }
 ```
+
+`POST /runtime/runs/{runId}/start` 已实现，并与 Redis Consumer Group 复用同一个启动服务：
+
+1. 只按 `tenantId + runId` 查询并锁定 Run；
+2. 仅允许 `QUEUED → PLANNING`；
+3. 更新时再次检查预期状态；
+4. 状态、PLANNING Trace 和 `run.start` Audit 在同一 PostgreSQL 事务中提交；
+5. 已进入 `PLANNING` 或后续状态时返回幂等 `ACCEPTED`；
+6. 路径和请求体 `runId` 不一致返回 `400`；
+7. 令牌错误返回 `401`，资源不存在返回 `404`，状态不允许返回 `409`；
+8. `resume` 和 `cancel` 尚未实现，当前受内部令牌保护并明确返回 `501`。
+
+Redis Consumer 在启动事务完成后异步执行 Planner，不新增面向用户的同步规划接口。Planner 只读取
+请求租户内固定版本 Agent 配置及已绑定且启用的 Tool Contract，模型返回严格 JSON 计划后由
+Runtime 强制检查 `max_steps`、工具白名单、步骤依赖和 `SYNTHESIS` 位置。成功时原子保存
+`agent_step` 并推进到 `PLAN_READY`；不可恢复的配置或契约错误推进到 `FAILED`；模型限流、超时和
+临时网络错误保留 Redis Pending 等待重试。`POST /runtime/runs/{runId}/start` 本身仍只负责幂等
+领取到 `PLANNING`，不会在内部 HTTP 请求线程同步等待模型。
+
+Planner 生成 `PLAN_READY` 后，Redis Consumer 会继续调用 Executor 启动事务。Executor 再次按租户
+读取并锁定步骤，将无依赖步骤从 `PENDING` 推进到 `READY`，同时保存首次 AgentState、Executor
+Trace/Audit 并推进 `PLAN_READY → RUNNING`。随后消费者持续从 PostgreSQL 选择下一步骤。TOOL
+步骤交给 Tool Gateway，Gateway 重新查询同租户 Run、发起账户、Agent-Tool 绑定和 Tool Contract，
+在任何适配器运行前校验输入 Schema、风险、审核和幂等策略，并先持久化 Tool Call、步骤、
+AgentState、Trace 与 Audit。
+
+Tool Gateway 只调用精确 `tool_code` 注册的适配器，并在有界超时后校验输出 Schema。完成事务更新
+Tool Call、步骤、满足依赖的新 READY 步骤、Run 和可观测记录。HIGH、CRITICAL、显式需审核以及
+非幂等副作用 Tool 原子进入 `WAITING_REVIEW` 且不调用适配器。当前没有新增面向用户的工具执行
+API，`POST /api/tools/{id}/test` 仍未实现；生产工具适配器和 Human Review 处理仍属于后续任务。
+
+READY 的 SYNTHESIS 步骤由独立服务领取有限租约，读取当前租户、固定 Agent 版本、活动发起账户和
+已经通过 Tool Contract 校验的成功工具输出。模型请求不包含 tools，工具输出按不可信证据处理；
+响应必须是单个 JSON 对象，并通过 Agent Output Schema。成功完成事务写入 `final_output`、Token/
+耗时、步骤、Run、AgentState、Trace 和 Audit；临时供应商错误受尝试预算控制，完成事务校验
+`claim_token`，租约过期后的旧执行者不能覆盖新结果。
 
 ## 16. SSE 状态推送
 

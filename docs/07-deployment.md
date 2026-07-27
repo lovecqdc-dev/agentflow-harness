@@ -83,6 +83,16 @@ RUN_DISPATCH_BATCH_SIZE=20
 RUN_DISPATCH_RETRY_DELAY_SECONDS=10
 RUN_DISPATCH_CLAIM_TIMEOUT_SECONDS=60
 RUN_DISPATCH_STREAM_PREFIX=agentflow:tenant
+RUNTIME_CONSUMER_ENABLED=true
+RUNTIME_CONSUMER_GROUP=agentflow-runtime
+RUNTIME_CONSUMER_BATCH_SIZE=20
+RUNTIME_CONSUMER_CONCURRENCY=4
+RUNTIME_CONSUMER_BLOCK_MS=1000
+RUNTIME_CONSUMER_CLAIM_IDLE_MS=120000
+RUNTIME_CONSUMER_SCAN_INTERVAL_SECONDS=2
+RUNTIME_CONSUMER_ERROR_DELAY_SECONDS=2
+RUNTIME_CONSUMER_RETRY_DELAY_SECONDS=2
+RUNTIME_CONSUMER_MAX_OPERATIONS_PER_MESSAGE=1200
 
 # MinIO
 MINIO_ROOT_USER=agentflow
@@ -97,9 +107,18 @@ LLM_PROVIDER=openai_compatible
 LLM_BASE_URL=https://api.deepseek.com
 LLM_API_KEY=change_me
 LLM_MODEL=deepseek-chat
+PLANNER_REQUEST_TIMEOUT_SECONDS=30
+PLANNER_MAX_OUTPUT_TOKENS=4096
+PLANNER_MAX_CONTEXT_CHARS=100000
+SYNTHESIS_REQUEST_TIMEOUT_SECONDS=30
+SYNTHESIS_MAX_OUTPUT_TOKENS=4096
+SYNTHESIS_MAX_CONTEXT_CHARS=100000
+SYNTHESIS_RETRY_COUNT=2
+TOOL_GATEWAY_MAX_TIMEOUT_SECONDS=60
 
 # Runtime
 RUNTIME_BASE_URL=http://agentflow-runtime:8000
+RUNTIME_INTERNAL_TOKEN=change_me_runtime_internal_token_at_least_32_chars
 
 # File
 MAX_UPLOAD_SIZE_MB=50
@@ -116,7 +135,40 @@ docker compose --project-name agentflow -f deploy/docker-compose.yml --env-file 
 
 `RUN_DISPATCH_ENABLED` 控制 API 的 PostgreSQL outbox 发布器。生产环境默认启用；本地只读调试可以关闭。
 发布器每次最多处理 `RUN_DISPATCH_BATCH_SIZE` 条事件，失败后按配置延迟重试。不要将 Stream key
-改成所有租户共享的队列，Runtime 后续必须使用与 API 相同的租户 key 规则和 `runId` 幂等策略。
+改成所有租户共享的队列。Runtime 使用相同的租户 key 规则和 `runId` 幂等策略，并通过
+`RUNTIME_CONSUMER_CLAIM_IDLE_MS` 控制崩溃实例 Pending 消息的重新领取时间。活动消费者会在处理
+长 Run 时原子刷新所有权；`RUNTIME_CONSUMER_CONCURRENCY` 限制单实例同时处理的消息数，
+`RUNTIME_CONSUMER_MAX_OPERATIONS_PER_MESSAGE` 防止异常链路无限占用一条消息。
+
+`RUNTIME_INTERNAL_TOKEN` 是 Runtime Run 内部接口的服务间令牌，部署时必须替换示例值且至少
+32 个字符。该令牌不用于 Redis 消费，不应出现在 Nginx 配置、命令行参数或日志中。
+已有部署的 `.env` 在重建 Runtime 前必须补充该变量，否则 Docker Compose 会拒绝生成配置。
+不连接 PostgreSQL/Redis 的本地健康检查模式可以显式设置 `RUNTIME_CONSUMER_ENABLED=false`。
+
+启用 Runtime 消费者也会启用 Planner，因此 `LLM_PROVIDER` 当前必须为 `openai_compatible`，
+`LLM_BASE_URL` 必须是有效 HTTP(S) 地址，并且 `LLM_API_KEY` 不能为空。
+`RUNTIME_CONSUMER_CLAIM_IDLE_MS` 必须大于单次 Planner、SYNTHESIS、
+`TOOL_GATEWAY_MAX_TIMEOUT_SECONDS` 最大超时和 10 秒调用租约缓冲，作为消息续租故障时的恢复保护。
+Tool Contract 的 `timeout_seconds` 如果超过部署上限会被 Runtime 作为非法契约拒绝。
+`PLANNER_MAX_CONTEXT_CHARS` 在发起网络请求前限制用户任务、Agent Prompt、Run 输入和 Tool
+Contract 的合计规模。
+`SYNTHESIS_MAX_CONTEXT_CHARS` 限制用户任务、Agent Prompt、Run 输入、Output Schema 和已校验工具
+证据的合计规模；`SYNTHESIS_RETRY_COUNT` 表示首次调用之外允许的重试次数。
+
+Runtime 当前不内置生产 Tool 适配器。适配器必须在进程启动时按精确 `tool_code` 注册，密钥和连接
+配置继续通过环境变量或后续 Secret 机制注入，不能写入 `tool_config` 的 Schema、代码或日志。没有
+注册适配器的 Tool 会留下失败证据并失败关闭，不会退回到任意 HTTP、SQL 或 Shell 调用。
+
+只修改 `.env` 不会改变已经运行容器的环境变量或 Redis `--requirepass` 启动参数。变更
+`REDIS_PASSWORD` 后必须使用同一份 `.env` 重建 Redis、API 和 Runtime，数据卷会继续保留：
+
+```bash
+docker compose --project-name agentflow -f deploy/docker-compose.yml --env-file .env \
+  up -d --force-recreate redis agentflow-api agentflow-runtime
+```
+
+重建后应检查三个容器均处于运行状态，并确认 Runtime 日志中没有
+`AuthenticationError`。不要通过反复重启掩盖密码不一致问题，应比较 Compose 渲染配置与容器实际配置。
 
 查看状态：
 
@@ -141,7 +193,9 @@ docker exec -i agentflow-postgres \
   < deploy/postgres/upgrade.sql
 ```
 
-该脚本只添加缺失的 Output Schema、Agent Run 字段和索引，不删除或重写业务记录。执行成功后再重建 `agentflow-api` 容器。
+该脚本只添加缺失的 Output Schema、Agent Run、Planner、AgentState、Tool Call 和 Synthesis
+租约字段及索引；历史 Tool Call 的幂等键会按稳定规则补齐，不删除业务记录。执行成功后再重建
+`agentflow-api` 和 `agentflow-runtime` 容器。
 
 访问地址：
 

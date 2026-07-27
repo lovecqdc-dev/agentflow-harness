@@ -143,14 +143,20 @@ agent_run 状态 CREATED
 事务提交后，API 后台发布器将 outbox 事件
 写入租户隔离的 Redis Stream
 ↓
-agentflow-runtime Consumer Group 消费任务（后续任务）
+agentflow-runtime Consumer Group 消费任务
 ↓
-幂等推进 QUEUED → PLANNING（后续任务）
+使用租户、runId 和预期状态幂等推进 QUEUED → PLANNING
 ```
 
 Redis Stream 不是 Run 的事实源。Redis 暂时不可用时，outbox 事件保留在 PostgreSQL 并按延迟重试；
 发布成功后才标记 `DISPATCHED`。发布确认窗口允许同一个 `runId` 重复进入 Stream，因此 Runtime
-消费者必须以 `runId` 做幂等控制。
+消费者以“租户 + `runId`”做幂等控制。Runtime 使用 Consumer Group 读取新消息，并通过
+`XAUTOCLAIM` 恢复其他实例遗留的超时 Pending 消息。进入 `PLANNING` 后，消费者继续调用 Planner
+和 Executor 启动事务；进入 `RUNNING` 后，在配置的操作上限内持续从 PostgreSQL 重选步骤。Tool
+步骤只能交给 Gateway，SYNTHESIS 只能交给无工具合成服务。处理期间使用 Redis Lua 原子确认 owner
+并刷新 Pending 空闲时间；批次使用有界并发，长 Run 不会串行阻塞同批其他租户。等待审核或终态已
+持久化后才 ACK；基础设施临时错误、有效调用租约和状态并发保留 Pending。领取阈值必须大于单次
+Planner、Tool、SYNTHESIS 最大超时和缓冲，作为续租异常时的恢复保护。
 
 ### 4.2 Agent Runtime 执行链路
 
@@ -161,24 +167,50 @@ Runtime 接收 runId
 ↓
 Planner 生成计划
 ↓
-写入 agent_step
+后端校验步骤上限、依赖关系和 Agent 工具白名单
 ↓
-Executor 逐步执行
+同一事务写入 agent_step、Planner Trace/Audit，
+推进 PLANNING → PLAN_READY 或 FAILED
 ↓
-Tool Gateway 校验和执行工具
+Executor 从 PostgreSQL 选择下一 READY/可恢复步骤
 ↓
-写入 tool_call_log
+TOOL：Tool Gateway 重新校验租户、账户、绑定、
+Tool Contract、Schema、风险和审核策略
 ↓
-写入 agent_state_snapshot
+适配器前事务写入 Tool Call、RUNNING 步骤、
+AgentState、Trace 和 Audit
 ↓
-写入 trace_span
+精确 tool_code 适配器在有界超时内执行
 ↓
-生成 final_output
+校验 output_schema
 ↓
-结构化校验
+完成事务更新 Tool Call、步骤、依赖 READY、
+Run、AgentState、Trace 和 Audit
 ↓
-更新 agent_run 终态
+仍为 RUNNING 时重新选择下一步骤
+↓
+SYNTHESIS：领取步骤租约，读取已校验工具输出作为不可信证据，
+通过无 tools 模型请求生成严格 JSON 对象
+↓
+校验 Agent Output Schema
+↓
+完成事务写入 final_output、模型计量、步骤和 Run 终态、
+AgentState、Trace 和 Audit
 ```
+
+Planner 通过 OpenAI-compatible Chat Completions 协议调用模型，但模型只收到当前租户 Run 的
+任务、固定版本 Agent 配置和已绑定且启用的 Tool Contract。模型只能生成调用意图和参数草稿，
+不能获得工具执行端点或凭据。模型响应必须通过严格 JSON 契约，Runtime 还会再次强制检查
+`max_steps`、工具白名单、步骤依赖和最终汇总位置。Executor 随后在一个事务中重新校验计划，
+将无依赖步骤推进到 `READY`，保存首次 AgentState，并推进 `PLAN_READY → RUNNING`。
+
+当前 Executor 已实现多步骤持续调度，并在 Redis 消息处理期间原子续租 Pending 所有权。Tool
+Gateway 使用精确 `tool_code` 注册表，
+没有注册的工具失败关闭；HIGH、CRITICAL、显式需审核和非幂等副作用工具进入
+`WAITING_REVIEW`，不会调用适配器。调用使用确定性幂等键、有限租约和重试预算，适配器前后分别
+提交数据库事务。SYNTHESIS 使用独立有限租约和 claim token，在事务外调用无工具模型；模型输出
+必须是 JSON 对象，并在 Agent Output Schema 校验后才能写入 `final_output`。审核处理接口、运行
+明细查询和真实生产适配器尚未实现。
 
 ## 5. 架构原则
 
@@ -221,6 +253,8 @@ Redis 不作为事实源，只做：
 
 当前 Run 队列使用 Redis Stream。Stream key 采用
 `agentflow:tenant:{base64url(tenantId)}:run-dispatch`，避免跨租户共享队列或由租户文本改变 key 结构。
+Runtime 使用增量 `SCAN` 发现动态租户 Stream，消费前重新计算租户 key 并与消息所属 Stream 比较。
+消息中不包含用户任务、Prompt 或原始输入；实际执行数据仍从 PostgreSQL 按租户读取。
 
 ### 5.3 工具必须通过 Tool Gateway
 

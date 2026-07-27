@@ -27,6 +27,35 @@ Phase 3: Agent Run chain foundation.
 - Implemented tenant-scoped Agent Run status lookup with safe response fields, JWT protection, concealed cross-tenant access, and failed-access audit records.
 - Implemented the explicit Agent Run transition graph with optimistic status predicates and terminal-state protection.
 - Implemented reliable tenant-scoped Redis Stream dispatch through a PostgreSQL outbox, bounded claiming, retry leases, dispatch Trace, and audit records.
+- Implemented the Runtime Redis Consumer Group with dynamic tenant Stream discovery, stale Pending recovery, tenant-key validation, and retry-safe ACK behavior.
+- Implemented idempotent tenant-scoped `QUEUED → PLANNING` claiming with transactional Trace/Audit and a service-token-protected internal start endpoint.
+- Implemented the Runtime Planner with an OpenAI-compatible model adapter, strict JSON response contracts, registered-tool allowlisting, `max_steps` and dependency enforcement, and bounded context.
+- Implemented transactional plan persistence to `agent_step`, explicit `PLANNING → PLAN_READY/FAILED` transitions, token/duration accounting, and Planner Trace/Audit without storing raw prompts or model responses.
+- Updated Redis acknowledgement semantics so transient Planner, Executor, Synthesis, or database failures remain Pending while idempotent completion, review waits, and durable terminal failures are acknowledged.
+- Implemented transactional Executor start with defensive plan validation, dependency-based initial `READY` steps, explicit `PLAN_READY → RUNNING`, and idempotent duplicate handling.
+- Implemented the first immutable AgentState snapshot with a deterministic snapshot identifier, versioned JSON contract, Executor/state Trace, and Audit in the same transaction.
+- Implemented the Tool Gateway governance foundation with tenant-scoped locking, active-user validation, exact Agent-Tool binding, defensive Tool Contract checks, JSON Schema validation, backend risk/review enforcement, and fail-closed adapter lookup.
+- Implemented deterministic Tool Call idempotency keys, attempt limits, expiring claim leases, stale-claim protection, Tool Trace/Audit, and transactional step/Run/AgentState updates around adapter execution.
+- Implemented bounded-concurrency multi-step Executor scheduling: one Redis Run message repeatedly selects database-backed steps, applies finite retry delays, stops on review/terminal states, and retains Pending ownership on transient or active work.
+- Implemented Redis Pending message heartbeats with an atomic owner check and lease refresh, so long Planner, Tool, and Synthesis chains are not reclaimed while their consumer is still active.
+- Implemented dependency promotion after Tool success and direct final-output validation when a Tool result completes a Run without Synthesis.
+- Implemented independent Synthesis execution with an OpenAI-compatible no-tools client, untrusted-evidence Prompt boundary, strict JSON object parsing, bounded context/output, and Agent Output Schema validation.
+- Implemented Synthesis attempt leases, finite retries, stale-claim protection, final-output/token/duration persistence, and transactional AgentState/Trace/Audit updates.
+- Added immutable Tool step AgentState snapshots that store step status sets and Tool Call references without copying raw Tool inputs or outputs.
+- Implemented tenant-scoped paged Run detail APIs for Steps, Tool Calls, AgentState snapshots, and Trace spans, with concealed cross-tenant access and database-level sensitive-column projection.
+- Added Run detail integration coverage for JWT enforcement, tenant filtering, stable pagination, response-field minimization, invalid stored JSON masking, and rejected-access audit records.
+- Implemented the first authenticated `agentflow-web` management-console slice with login, session restoration, protected routes, trusted current-user/tenant display, logout, and controlled error messages.
+- Implemented a read-only Run workspace backed by the status, Step, Tool Call, AgentState, and Trace APIs, including per-resource pagination, manual refresh, active-Run polling, and terminal-state polling shutdown.
+- Validated the Web console through a production build and browser interaction at 1440px and 390px widths, including login, Run lookup, all detail tabs, session restoration, logout, and horizontal-overflow checks.
+- Validated the Runtime consumer against real PostgreSQL and Redis: the test Run reached `PLANNING`, Trace/Audit were persisted once, and the Consumer Group had no Pending message.
+- Validated the Planner in isolated real PostgreSQL and Redis containers with a controlled model endpoint: the Run reached `PLAN_READY`, two steps and both Planner/state Trace records were persisted, Audit was written once, and Redis Pending was empty.
+- Validated `deploy/postgres/upgrade.sql` twice against PostgreSQL to confirm the Planner columns and index are idempotent.
+- Validated the Planner-to-Executor chain in isolated real PostgreSQL and Redis containers: the Run reached `RUNNING`, initial steps became `READY/PENDING`, one AgentState and one Executor Audit were persisted, duplicate delivery stayed idempotent, and Redis Pending was empty.
+- Validated AgentState database upgrade idempotency and legacy snapshot backfill against PostgreSQL.
+- Validated Tool Gateway against isolated real PostgreSQL: the low-risk path called the adapter once and succeeded, duplicate execution was suppressed, a forged idempotency key was rejected without modifying the original call, HIGH risk stopped at `WAITING_REVIEW`, invalid input failed before adapter execution, and Tool Call/AgentState/Trace/Audit records were consistent.
+- Validated the Tool Call database upgrade twice, including claim columns and the tenant idempotency unique index.
+- Validated Synthesis against isolated real PostgreSQL: success, retry-then-success, stale-claim rejection, Schema mismatch failure, and AgentState/Trace/Audit counts all matched persisted state.
+- Validated the Redis 7 Consumer Group heartbeat Lua against an isolated real Redis instance.
 - Validated an isolated AgentFlow Docker Compose deployment through Nginx, including API and Runtime health endpoints, JWT authentication, Agent lifecycle access, and audit logging.
 
 ## In Progress
@@ -35,12 +64,10 @@ Phase 3: Agent Run chain foundation.
 
 ## Not Started
 
-- Runtime Redis Consumer Group and start/resume/cancel integration.
-- Planner.
-- Executor.
-- Tool Gateway.
-- Trace timeline.
-- Structured Output validation.
+- Runtime resume/cancel integration.
+- Concrete production Tool adapters.
+- AgentState snapshots for Human Review, resume, cancel, and timeout paths.
+- Structured Output automatic repair and failure diagnosis beyond the implemented strict validation.
 - Policy application example Agent.
 - File upload and document indexing.
 - Eval Harness.

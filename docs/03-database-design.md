@@ -245,19 +245,40 @@ CREATE TABLE IF NOT EXISTS agent_step (
     tenant_id VARCHAR(64) NOT NULL,
     run_id VARCHAR(128) NOT NULL,
     step_no INT NOT NULL,
+    step_type VARCHAR(32) NOT NULL,
     step_name VARCHAR(255) NOT NULL,
     tool_code VARCHAR(128),
+    input_json JSONB NOT NULL DEFAULT '{}'::jsonb,
     input_source TEXT,
-    expected_output VARCHAR(255),
+    expected_output TEXT,
+    depends_on JSONB NOT NULL DEFAULT '[]'::jsonb,
     required BOOLEAN DEFAULT TRUE,
     status VARCHAR(32) NOT NULL,
     retry_count INT DEFAULT 0,
+    claim_token VARCHAR(64),
+    lease_expires_at TIMESTAMP,
     started_at TIMESTAMP,
     completed_at TIMESTAMP,
     error_message TEXT,
+    created_at TIMESTAMP DEFAULT NOW(),
+    updated_at TIMESTAMP DEFAULT NOW(),
     UNIQUE (run_id, step_no)
 );
+
+CREATE INDEX IF NOT EXISTS idx_agent_step_tenant_run
+ON agent_step (tenant_id, run_id, step_no);
 ```
+
+Planner 仅将通过后端策略校验的结构化计划写入本表。`step_type` 当前为 `TOOL` 或
+`SYNTHESIS`；`TOOL` 必须引用该 Agent 已绑定且启用的 `tool_code`，`SYNTHESIS` 不携带工具参数且
+只能作为最后一步。`input_json` 保存待后续 Tool Gateway 再次校验的参数草稿，不代表参数已经获得
+执行许可；`depends_on` 只允许引用更早的步骤编号。全部步骤、`PLAN_READY` 状态、Planner Trace 和
+Audit 在同一事务提交。模型原始响应和 Prompt 不写入该表。
+
+`claim_token` 和 `lease_expires_at` 当前用于 SYNTHESIS 的两阶段模型调用。准备事务将步骤推进为
+`RUNNING` 并写入有限租约，模型在事务外执行，完成事务必须同时匹配租户、Run、步骤和
+`claim_token`。租约过期后新执行者会增加 `retry_count` 并领取新 token，旧执行者只能回放数据库
+状态，不能覆盖新结果。Tool 调用的适配器级租约仍保存在 `tool_call_log`，两者职责不混用。
 
 ## 10. tool_call_log
 
@@ -269,7 +290,10 @@ CREATE TABLE IF NOT EXISTS tool_call_log (
     step_no INT,
     tool_code VARCHAR(128) NOT NULL,
     tool_version VARCHAR(32),
-    idempotency_key VARCHAR(255),
+    idempotency_key VARCHAR(255) NOT NULL,
+    attempt_no INT NOT NULL DEFAULT 1,
+    claim_token VARCHAR(64),
+    lease_expires_at TIMESTAMP,
     input_json JSONB,
     output_json JSONB,
     status VARCHAR(32) NOT NULL,
@@ -277,12 +301,26 @@ CREATE TABLE IF NOT EXISTS tool_call_log (
     review_required BOOLEAN DEFAULT FALSE,
     duration_ms BIGINT,
     error_message TEXT,
-    created_at TIMESTAMP DEFAULT NOW()
+    created_at TIMESTAMP DEFAULT NOW(),
+    updated_at TIMESTAMP DEFAULT NOW(),
+    UNIQUE (tenant_id, idempotency_key)
 );
 
 CREATE INDEX IF NOT EXISTS idx_tool_call_log_run
 ON tool_call_log (run_id);
+
+CREATE INDEX IF NOT EXISTS idx_tool_call_log_tenant_run_step
+ON tool_call_log (tenant_id, run_id, step_no, attempt_no);
 ```
+
+`idempotency_key` 使用 `{runId}:{stepNo}:{attemptNo}` 的确定性格式，并在租户内唯一。每次可重试失败
+增加 `attempt_no`，总尝试次数不得超过 Tool Contract 的 `retry_count + 1`。适配器执行前，
+Tool Gateway 先写入 `EXECUTING`、`claim_token` 和有限 `lease_expires_at`；只有幂等 Tool 才允许
+在租约过期后使用相同幂等键恢复。完成事务必须校验 `claim_token`，防止旧执行者覆盖新结果。
+
+本表允许保存经过契约校验的工具输入和输出，Trace、Audit 与 AgentState 只保存 Tool Call 引用、
+状态和稳定失败码，不复制原始值。已有数据由升级脚本补为 `legacy:{id}` 幂等键，并补齐尝试次数和
+更新时间；重复执行升级脚本不会重复修改数据。
 
 ## 11. agent_state_snapshot
 
@@ -291,15 +329,31 @@ CREATE TABLE IF NOT EXISTS agent_state_snapshot (
     id BIGSERIAL PRIMARY KEY,
     tenant_id VARCHAR(64) NOT NULL,
     run_id VARCHAR(128) NOT NULL,
+    snapshot_id VARCHAR(192) NOT NULL,
+    snapshot_version INT NOT NULL DEFAULT 1,
     step_no INT,
-    snapshot_type VARCHAR(64),
+    snapshot_type VARCHAR(64) NOT NULL,
     state_json JSONB NOT NULL,
-    created_at TIMESTAMP DEFAULT NOW()
+    created_at TIMESTAMP DEFAULT NOW(),
+    UNIQUE (tenant_id, run_id, snapshot_id)
 );
 
 CREATE INDEX IF NOT EXISTS idx_agent_state_snapshot_run
 ON agent_state_snapshot (run_id);
+
+CREATE INDEX IF NOT EXISTS idx_agent_state_snapshot_tenant_run
+ON agent_state_snapshot (tenant_id, run_id, created_at);
 ```
+
+AgentState 快照是不可变事实记录。`snapshot_id` 在一个 Run 内具有确定性语义，首次 Executor 快照
+使用 `{runId}:EXECUTION_STARTED`，Tool 步骤使用
+`{runId}:STEP:{stepNo}:ATTEMPT:{attemptNo}:{outcome}`，配合唯一约束防止重复消息产生重复状态；
+历史记录由升级脚本补为 `legacy:{id}`。`snapshot_version` 是状态 JSON 契约版本，不是数据库行版本。
+
+快照保存 Run 状态和 READY、RUNNING、PENDING、WAITING_REVIEW、FAILED_RETRYABLE、SUCCEEDED、
+FAILED_TERMINAL 步骤编号。输出索引只保存 `toolCallId` 和状态，不复制用户任务、Prompt、工具参数、
+原始输出或凭据。Tool Gateway 在适配器前保存 `STEP_STARTED`，完成后保存结果快照；等待审核和治理
+拒绝也在同一状态事务中保存快照、Trace 和 Audit。
 
 ## 12. trace_span
 

@@ -274,19 +274,15 @@ Memory Guard
 
 ## 11. 当前优先级
 
+当前 JWT、租户上下文、配置中心、Agent Run 异步投递、Planner、Executor 多步骤调度、Tool
+Gateway 基础治理、SYNTHESIS 严格输出校验、对应 AgentState/Trace/Audit、租户范围 Run
+明细查询，以及前端认证壳层和只读 Run 工作台已经完成。
+
 当前最优先做：
 
-1. JWT 登录；
-2. 当前用户上下文；
-3. tenant_id 上下文；
-4. audit_log；
-5. Agent Config CRUD；
-6. Tool Config CRUD。
-
-然后再做：
-
-1. Agent Run；
-2. Planner；
-3. Executor；
-4. Tool Gateway；
-5. Trace。
+1. 第一个受治理的生产 Tool 适配器；
+2. Runtime resume/cancel；
+3. SSE 状态推送；
+4. Human Review 处理闭环；
+5. Agent 与 Tool 配置管理页面；
+6. Structured Output 自动修复与失败诊断。

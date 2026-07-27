@@ -27,14 +27,31 @@
 - [x] Implement tenant-scoped Run status query.
 - [x] Implement Run status machine.
 - [x] Implement Redis queue for async run dispatch.
-- [ ] Implement Runtime start/resume/cancel APIs.
-- [ ] Implement Planner.
-- [ ] Implement Executor.
-- [ ] Implement Tool Gateway.
-- [ ] Implement AgentState snapshots.
-- [ ] Implement Trace Span records.
+- [x] Implement Runtime Redis Consumer Group and internal start contract.
+- [ ] Implement Runtime resume/cancel APIs.
+- [x] Implement Planner.
+- [x] Implement Executor start contract and first AgentState snapshot.
+- [x] Execute one READY Tool step through the governed Tool Gateway.
+- [x] Implement Executor step execution loop.
+- [x] Implement SYNTHESIS with strict final Output Schema validation.
+- [x] Implement Tool Gateway governance foundation.
+- [ ] Implement concrete governed Tool adapters.
+- [x] Implement AgentState snapshots for Executor, Tool, and Synthesis transitions.
+- [x] Implement Trace Span records for the current Run execution chain.
+- [x] Implement Step, Tool Call, AgentState, and Trace query APIs.
 - [ ] Implement SSE run status stream.
+
+## Phase 4: Management Console
+
+- [x] Implement login, current-tab session restoration, and protected routes.
+- [x] Implement the read-only Run status and execution-detail workspace.
+- [ ] Implement Agent Config management pages.
+- [ ] Implement Tool Config management pages.
+- [ ] Implement Agent Run creation and control pages.
+- [ ] Implement Human Review pages.
 
 ## Suggested Next Codex Task
 
-Implement the Runtime Redis Consumer Group and internal start contract, keeping `QUEUED → PLANNING` asynchronous, idempotent, and tenant-scoped.
+Implement the first concrete governed production Tool adapter. It must use an exact `tool_code`, a narrow typed client,
+bounded timeout and response size, no generic HTTP/SQL/shell fallback, and Tool Gateway input/output Schema enforcement.
+Use a controlled local fake upstream for tests before any real external credential is introduced.

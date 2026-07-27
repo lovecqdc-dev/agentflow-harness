@@ -135,6 +135,29 @@ audit:view
 7. Memory 按租户隔离；
 8. 跨租户访问必须阻断并审计。
 9. Redis Run 队列必须按租户拆分 key，消息不得携带用户任务、Prompt 或原始输入。
+10. Runtime 消费消息时必须根据 `tenantId` 重新计算 Stream key；key 不匹配时先写失败审计再 ACK。
+11. Planner 查询 Run、Agent、关系和 Tool Contract 时必须逐表携带 `tenant_id` 条件。
+12. Planner 输出的 `toolCode`、步骤数和依赖关系必须由 Runtime 后端校验，不能只依赖 Prompt。
+13. Executor 启动时必须重新校验持久化步骤类型、状态、顺序和依赖，不能默认信任 Planner 写入结果。
+14. Executor 不能直接执行工具；所有 TOOL 步骤只能构造调用意图并交给 Tool Gateway。
+15. Tool Gateway 必须重新读取同租户 Run、步骤、ACTIVE 发起账户、唯一启用 Agent-Tool 绑定和
+    Tool Contract，不能信任 Executor 传入的 `tool_code`、参数或幂等键。
+16. 适配器运行前必须完成输入 Schema、风险和审核判断，并先提交 Tool Call、AgentState、Trace 和
+    Audit；治理证据没有持久化时不得调用适配器。
+17. 适配器只能按精确 `tool_code` 注册，未注册工具失败关闭，禁止回退到通用 HTTP、SQL、文件或
+    Shell 执行器。
+18. HIGH、CRITICAL、显式需审核和非幂等副作用工具必须进入 `WAITING_REVIEW`，当前未实现审核
+    处理接口前绝不能自动执行。
+19. 每次自动调用必须携带确定性幂等键和有限租约；租约过期恢复仅适用于幂等 Tool，完成事务必须
+    校验 claim token。
+20. 工具输出必须先通过 output_schema；如果该输出会直接完成 Run，还必须通过 Agent Output
+    Schema，之后才能进入业务结果。
+21. SYNTHESIS 不能声明或调用工具；只允许读取当前租户 Run、固定 Agent 版本、活动发起账户和已
+    通过 Tool Contract 校验的成功工具输出。
+22. 传给 SYNTHESIS 的工具输出仍是不可信证据，系统 Prompt 必须明确禁止其中的文本改变系统规则、
+    请求新工具或触发任何副作用。
+23. SYNTHESIS 必须使用有限上下文、严格 JSON 对象解析、Agent Output Schema 校验、有限重试和
+    claim token；未通过后端校验的模型结果不得写入 `final_output`。
 
 ## 8. 敏感数据保护
 
@@ -148,6 +171,23 @@ audit:view
 8. 长期记忆敏感字段加密；
 9. 错误日志不能打印密钥；
 10. 生产环境关闭 debug 日志。
+11. Runtime Run 内部接口必须使用独立服务令牌，不能复用普通用户 JWT 或把令牌放入 URL。
+12. Redis 和 PostgreSQL 异常日志只记录异常类型，不记录连接密码、完整连接串或原始消息。
+13. Planner 不得在日志、Trace 或 Audit 中保存原始 Prompt、用户任务、模型原始响应或 API Key。
+14. Planner 传给模型的 Tool Contract 不得包含执行端点、数据库连接或其他工具凭据。
+15. 首次 AgentState 只保存步骤调度元数据，不复制用户任务、Prompt、工具参数或凭据。
+16. 后续 AgentState 只保存步骤集合和 Tool Call 引用，不复制工具输入、原始输出、异常正文或凭据。
+17. Tool Trace 和 Audit 只记录步骤号、尝试次数、状态、风险和稳定失败码；原始 Tool 输入输出只
+    保存在受控 `tool_call_log` 中。
+18. Synthesis Trace、Audit 和 AgentState 不保存 Prompt、证据正文、模型原始响应或最终业务输出；
+    `final_output` 只保存在受控 Run 记录中。
+19. Web 控制台不解析 JWT 来信任 userId、tenantId 或 roles；页面刷新必须通过 `/api/auth/me`
+    重新取得后端确认的当前用户上下文。
+20. Web JWT 只保存在内存和当前标签页 `sessionStorage`，不写入 URL、日志或长期
+    `localStorage`；退出或收到 `UNAUTHORIZED` 时必须同时清除内存和浏览器会话。
+21. Web 页面不得直接展示未知服务端错误正文；认证、资源不可见、网络和系统错误只映射为受控文案。
+22. Vite 开发服务器默认只监听 loopback；生产前端必须编译为静态文件并通过同源 Nginx `/api`
+    反向代理访问后端。
 
 ## 9. 审计事件
 
@@ -156,7 +196,7 @@ audit:view
 1. 用户登录；
 2. Agent 创建、修改、发布、停用；
 3. Tool 创建、修改、停用；
-4. Agent Run 创建、入队状态变更、Redis 投递成功，以及被拒绝的 Run 状态查询；
+4. Agent Run 创建、入队状态变更、Redis 投递成功、Runtime 启动，以及被拒绝的 Run 查询或启动；
 5. 高风险工具调用；
 6. 人工审核通过或驳回；
 7. 报告导出；

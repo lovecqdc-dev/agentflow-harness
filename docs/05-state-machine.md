@@ -57,7 +57,20 @@ stateDiagram-v2
 7. `PARTIAL_SUCCEEDED` 必须记录成功步骤和失败步骤；
 8. 状态变更必须写入 Trace 和 Audit。
 
-当前 API 已用 `AgentRunStateMachine` 固化上图的合法边，状态更新同时使用“租户 + runId + 预期当前状态”作为更新条件，避免并发执行器覆盖状态。Run 创建实现 `CREATED → QUEUED`：两个状态与 `run_dispatch_outbox` 在同一数据库事务中持久化，并分别写入最小状态 Trace 和审计记录。事务提交后，Redis Stream 发布成功只记录投递 Trace，不改变 Run 状态。`GET /api/runs/{runId}` 仅查询已持久化的当前状态。Runtime 消费、`QUEUED → PLANNING` 及其后的实际状态推进仍由后续任务实现。
+当前 API 已用 `AgentRunStateMachine` 固化上图的合法边，状态更新同时使用“租户 + runId + 预期当前状态”作为更新条件，避免并发执行器覆盖状态。Run 创建实现 `CREATED → QUEUED`：两个状态与 `run_dispatch_outbox` 在同一数据库事务中持久化，并分别写入最小状态 Trace 和审计记录。事务提交后，Redis Stream 发布成功只记录投递 Trace，不改变 Run 状态。Runtime Consumer Group 已实现 `QUEUED → PLANNING`：先按租户锁定 Run，再使用预期 `QUEUED` 条件更新状态，并在同一事务中写入 PLANNING Trace 和 `run.start` Audit。Planner 随后读取同租户上下文，在后端校验严格 JSON 契约、`max_steps`、工具白名单和步骤依赖；成功时将全部 `agent_step`、Planner Trace/Audit 与 `PLANNING → PLAN_READY` 在同一事务提交，不可恢复错误则以相同方式推进到 `FAILED`。Executor 启动会再次校验持久化步骤，把无依赖步骤从 `PENDING` 推进到 `READY`，并将首次 AgentState、Executor Trace/Audit 与 `PLAN_READY → RUNNING` 在同一事务提交；损坏计划原子推进到 `FAILED`。
+
+当前多步骤执行已实现 `READY/FAILED_RETRYABLE → RUNNING → SUCCEEDED/FAILED_*`。Tool Gateway 在
+适配器前事务中重新校验租户、账户、绑定、契约、输入 Schema 和风险；需审核步骤原子推进为
+`WAITING_REVIEW`，并同步推进 Run。成功时将依赖全部成功的 `PENDING` 步骤推进为 `READY`；没有
+剩余步骤且直接工具输出通过最终契约时 Run 进入 `SUCCEEDED`。不可恢复治理或执行错误使步骤进入
+`FAILED_TERMINAL`、Run 进入 `FAILED`。Executor 在同一条已续租 Redis 消息中重新选择后续步骤，
+但每次状态推进仍以 PostgreSQL 为事实源。
+
+SYNTHESIS 使用相同 Step 状态，但不进入 Tool Gateway：准备事务以 `claim_token` 和有限租约推进
+`READY/FAILED_RETRYABLE → RUNNING`；模型在事务外返回严格 JSON 对象；后端 Output Schema 校验
+通过后，完成事务同时推进步骤和 Run 到 `SUCCEEDED`。临时供应商故障进入 `FAILED_RETRYABLE`，
+超出预算或契约失败进入 `FAILED_TERMINAL/FAILED`。每次 Tool 和 Synthesis 状态变更同步写入
+AgentState、Trace 和 Audit。审核恢复仍未实现。
 
 ## 4. Agent Step 状态
 
@@ -109,6 +122,12 @@ stateDiagram-v2
 | FAILED_RETRYABLE | 可重试失败 |
 | FAILED_TERMINAL | 不可恢复失败 |
 | TIMEOUT | 超时 |
+
+当前数据库对一次尝试保存一个 `tool_call_log` 事实行。输入校验失败直接保存 `ARG_INVALID`，需审核
+保存 `REVIEW_REQUIRED`，允许执行则在适配器前保存 `EXECUTING`，完成后更新为
+`SUCCEEDED`、`FAILED_RETRYABLE` 或 `FAILED_TERMINAL`。`CREATED`、`ARG_VALIDATING` 和
+`OUTPUT_VALIDATING` 是逻辑阶段，不额外创建可被并发观察的短暂数据库行。调用租约过期后，只有
+幂等工具可以使用同一个 idempotency key 恢复。
 
 ## 7. Tool Call 状态流转图
 
