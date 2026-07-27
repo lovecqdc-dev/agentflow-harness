@@ -15,12 +15,19 @@ from app.planner.repository import PostgresPlannerRepository
 from app.planner.service import PlannerService
 from app.run.api import router as run_router
 from app.run.consumer import RedisRunConsumer
-from app.run.repository import PostgresRunStartRepository
-from app.run.service import RunStartService
+from app.run.repository import (
+    PostgresRunControlRepository,
+    PostgresRunStartRepository,
+)
+from app.run.service import RunControlService, RunStartService
 from app.synthesis.client import OpenAICompatibleSynthesisClient
 from app.synthesis.policy import SynthesisOutputPolicy
 from app.synthesis.repository import PostgresSynthesisRepository
 from app.synthesis.service import SynthesisService
+from app.tools.adapters.policy_lookup import (
+    POLICY_LOOKUP_TOOL_CODE,
+    PolicyLookupAdapter,
+)
 from app.tools.gateway import GovernedToolGateway
 from app.tools.policy import ToolGatewayPolicy
 from app.tools.registry import ToolAdapterRegistry
@@ -71,6 +78,9 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
             await redis.ping()
 
             start_service = RunStartService(PostgresRunStartRepository(pool))
+            control_service = RunControlService(
+                PostgresRunControlRepository(pool)
+            )
             http_client = httpx.AsyncClient(
                 timeout=httpx.Timeout(runtime_settings.planner_request_timeout_seconds)
             )
@@ -82,7 +92,10 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
             tool_policy = ToolGatewayPolicy(
                 runtime_settings.tool_gateway_max_timeout_seconds
             )
-            tool_registry = ToolAdapterRegistry()
+            tool_registry = create_tool_adapter_registry(
+                http_client,
+                runtime_settings,
+            )
             tool_gateway = GovernedToolGateway(
                 PostgresToolGatewayRepository(pool, tool_policy),
                 tool_policy,
@@ -113,6 +126,7 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
                 runtime_settings,
             )
             runtime_app.state.run_start_service = start_service
+            runtime_app.state.run_control_service = control_service
             runtime_app.state.planner_service = planner_service
             runtime_app.state.tool_gateway = tool_gateway
             runtime_app.state.tool_adapter_registry = tool_registry
@@ -140,6 +154,7 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
     runtime_app = FastAPI(title="AgentFlow Runtime", version="0.1.0", lifespan=lifespan)
     runtime_app.state.settings = runtime_settings
     runtime_app.state.run_start_service = None
+    runtime_app.state.run_control_service = None
     runtime_app.state.planner_service = None
     runtime_app.state.tool_gateway = None
     runtime_app.state.tool_adapter_registry = None
@@ -161,6 +176,43 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
         }
 
     return runtime_app
+
+
+def create_tool_adapter_registry(
+    http_client: httpx.AsyncClient,
+    runtime_settings: Settings,
+) -> ToolAdapterRegistry:
+    """
+    创建生产 Tool Adapter 注册表。
+
+    每个适配器必须由独立开关和精确 tool_code 显式注册。未启用的工具保持未注册状态并由
+    Tool Gateway 失败关闭，不能回退到通用 HTTP 适配器。
+    """
+    registry = ToolAdapterRegistry()
+    if runtime_settings.policy_lookup_enabled:
+        if (
+            runtime_settings.policy_lookup_base_url is None
+            or runtime_settings.policy_lookup_api_token is None
+        ):
+            raise ValueError("policy_lookup 配置未通过启动校验。")
+        registry.register(
+            POLICY_LOOKUP_TOOL_CODE,
+            PolicyLookupAdapter(
+                http_client=http_client,
+                base_url=runtime_settings.policy_lookup_base_url,
+                api_token=runtime_settings.policy_lookup_api_token,
+                max_response_bytes=(
+                    runtime_settings.policy_lookup_max_response_bytes
+                ),
+                connect_timeout_seconds=(
+                    runtime_settings.policy_lookup_connect_timeout_seconds
+                ),
+                allow_insecure_http=(
+                    runtime_settings.policy_lookup_allow_insecure_http
+                ),
+            ),
+        )
+    return registry
 
 
 app = create_app()

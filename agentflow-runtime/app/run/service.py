@@ -1,5 +1,5 @@
-from app.run.models import RunStartResult
-from app.run.repository import RunStartRepository
+from app.run.models import RunControlResult, RunStartResult
+from app.run.repository import RunControlRepository, RunStartRepository
 
 
 class RunStartService:
@@ -26,3 +26,41 @@ class RunStartService:
     ) -> None:
         """持久化消费者在状态领取前发现的租户边界拒绝。"""
         await self._repository.record_rejection(tenant_id, run_id, source, reason)
+
+
+class RunControlService:
+    """为受保护内部接口提供唯一的恢复和取消入口。"""
+
+    def __init__(self, repository: RunControlRepository):
+        """注入事务化控制持久化边界，不在 Service 中直接修改步骤或调用外部工具。"""
+        self._repository = repository
+
+    async def resume(
+        self,
+        tenant_id: str,
+        run_id: str,
+        requested_by: str,
+        source: str,
+    ) -> RunControlResult:
+        """恢复 PAUSED Run；重复看到 RUNNING 时返回幂等成功。"""
+        return await self._repository.resume(
+            tenant_id,
+            run_id,
+            requested_by,
+            source,
+        )
+
+    async def cancel(
+        self,
+        tenant_id: str,
+        run_id: str,
+        requested_by: str,
+        source: str,
+    ) -> RunControlResult:
+        """取消允许状态下的 Run，并使全部未完成执行事实失效。"""
+        return await self._repository.cancel(
+            tenant_id,
+            run_id,
+            requested_by,
+            source,
+        )

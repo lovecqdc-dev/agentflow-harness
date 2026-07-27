@@ -273,6 +273,163 @@ CRITICAL
 
 当前风险约束：HIGH、CRITICAL 工具会由后端强制设置 `needHumanReview=true`；LOW 工具不能声明 `sideEffect=true`。FILE_GENERATE 最低为 MEDIUM，HTTP_CALL、WRITE_DB、EMAIL_SEND 最低为 HIGH，DELETE_ACTION 必须为 CRITICAL。禁用是逻辑停用，禁用后的 Tool Contract 不可更新。
 
+首个生产 Adapter 使用 API 校验规则允许的精确代码 `policy_lookup`。它是无副作用的只读检索工具，
+必须以 `RETRIEVAL`、`LOW`、`idempotent=true`、`sideEffect=false` 创建。推荐 Tool Contract 如下：
+
+```json
+{
+  "toolCode": "policy_lookup",
+  "toolName": "政策查询",
+  "description": "按地区、行业和关键词查询可信政策服务",
+  "toolType": "RETRIEVAL",
+  "inputSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["regionCode"],
+    "properties": {
+      "regionCode": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9_-]{2,32}$"
+      },
+      "industryCodes": {
+        "type": "array",
+        "maxItems": 20,
+        "uniqueItems": true,
+        "items": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_.-]{1,32}$"
+        }
+      },
+      "keywords": {
+        "type": "array",
+        "maxItems": 20,
+        "uniqueItems": true,
+        "items": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        }
+      },
+      "effectiveOn": {
+        "type": "string",
+        "format": "date"
+      },
+      "limit": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 50
+      }
+    },
+    "anyOf": [
+      {
+        "required": ["industryCodes"],
+        "properties": {
+          "industryCodes": {
+            "minItems": 1
+          }
+        }
+      },
+      {
+        "required": ["keywords"],
+        "properties": {
+          "keywords": {
+            "minItems": 1
+          }
+        }
+      }
+    ]
+  },
+  "outputSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["policies", "total", "truncated"],
+    "properties": {
+      "policies": {
+        "type": "array",
+        "maxItems": 50,
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "policyId",
+            "title",
+            "level",
+            "regionCode",
+            "effectiveFrom",
+            "effectiveTo",
+            "sourceUrl",
+            "matchReasons"
+          ],
+          "properties": {
+            "policyId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "title": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 500
+            },
+            "level": {
+              "enum": [
+                "NATIONAL",
+                "PROVINCIAL",
+                "MUNICIPAL",
+                "DISTRICT",
+                "OTHER"
+              ]
+            },
+            "regionCode": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{2,32}$"
+            },
+            "effectiveFrom": {
+              "type": "string",
+              "format": "date"
+            },
+            "effectiveTo": {
+              "type": ["string", "null"],
+              "format": "date"
+            },
+            "sourceUrl": {
+              "type": "string",
+              "format": "uri",
+              "maxLength": 2048
+            },
+            "matchReasons": {
+              "type": "array",
+              "maxItems": 20,
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512
+              }
+            }
+          }
+        }
+      },
+      "total": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "truncated": {
+        "type": "boolean"
+      }
+    }
+  },
+  "riskLevel": "LOW",
+  "timeoutSeconds": 10,
+  "retryCount": 1,
+  "needHumanReview": false,
+  "idempotent": true,
+  "sideEffect": false
+}
+```
+
+以上契约只管理 Gateway 可见的业务输入输出。政策服务地址和服务令牌属于部署密钥，不能出现在
+Tool Contract 中。Adapter 固定调用上游 `/v1/policies/lookup`，不新增公开 AgentFlow API。
+
 ## 8. Agent-Tool 绑定接口
 
 ```text
@@ -358,13 +515,32 @@ GET    /api/runs/{runId}/events
     "runId": "run_20260630_000001",
     "agentId": 1,
     "agentVersion": "1.0.0",
-    "status": "QUEUED"
+    "status": "QUEUED",
+    "currentStepNo": null
   },
   "traceId": null
 }
 ```
 
-当前已实现 `POST /api/runs`、`GET /api/runs/{runId}` 和四个分页明细接口。创建只接受当前租户已发布的 Agent，保存用户任务、可选 JSON 对象输入和 Agent 版本快照；响应不回显任务与输入。服务通过显式状态机在同一事务中记录 `CREATED → QUEUED`，同时写最小状态 Trace、审计记录和 PostgreSQL outbox。事务提交后，后台发布器把只含租户和 Run 标识的事件异步写入租户隔离 Redis Stream；Redis 失败不会回滚已经创建的 Run，而是保留 outbox 并延迟重试。Runtime Consumer Group 已实现异步消费并原子推进 `QUEUED → PLANNING`，随后执行 Planner 并持久化 `PLAN_READY/FAILED`，再由 Executor 原子推进到 `RUNNING` 并保存首次 AgentState。进入 `RUNNING` 后，消费者在有界操作次数内持续从 PostgreSQL 重选步骤：TOOL 只经过 Tool Gateway，SYNTHESIS 只经过无工具模型客户端并在后端校验最终 Output Schema。消息处理期间原子续租 Redis Pending 所有权；等待审核和终态持久化后确认消息，基础设施故障、有效调用租约和状态并发保留 Pending。状态和明细查询只读取当前租户的 Run；缺失和跨租户 `runId` 均返回 `NOT_FOUND` 并写失败审计，成功轮询不重复写入低价值审计。创建 HTTP 请求不会同步执行 Runtime、Planner、Executor、Tool Gateway 或 Synthesis；状态机控制接口和 SSE 仍由后续 Agent Run 链路任务实现。
+当前已实现 `POST /api/runs`、`GET /api/runs/{runId}`、四个分页明细接口以及
+`POST /api/runs/{runId}/resume|cancel`。创建只接受当前租户已发布的 Agent，保存用户任务、可选
+JSON 对象输入和 Agent 版本快照；响应不回显任务与输入。服务通过显式状态机在同一事务中记录
+`CREATED → QUEUED`，同时写最小状态 Trace、审计记录和 PostgreSQL outbox。事务提交后，后台
+发布器把只含租户和 Run 标识的事件异步写入租户隔离 Redis Stream；Redis 失败不会回滚已经创建的
+Run，而是保留 outbox 并延迟重试。Runtime Consumer Group 已实现 Planner、Executor、Tool Gateway
+和 Synthesis 的异步执行链。状态和明细查询及控制均限定当前租户；缺失和跨租户 `runId` 返回相同
+`NOT_FOUND` 并写失败审计。创建和恢复 HTTP 请求不会同步执行 Planner、Tool 或 Synthesis；
+`pause` 仍未实现。
+
+恢复只允许 `PAUSED → RUNNING`。API 通过固定 Runtime 地址和内部服务令牌调用短事务，Runtime
+重新验证操作人仍是同租户 ACTIVE 账户；提交后 API 将该 Run 原有的 PostgreSQL outbox 重新置为
+`PENDING`，由 Redis Consumer 异步继续。重复看到 `RUNNING` 可作为恢复重试。
+
+取消只允许从 `RUNNING`、`WAITING_REVIEW`、`PAUSED` 进入；`CANCELING` 和 `CANCELED` 重复请求
+幂等成功。Runtime 在一个事务中留下 `CANCELING → CANCELED` AgentState、Trace、Audit，取消
+未完成步骤和待审核记录，并清除活动 Tool/Synthesis claim 与租约。已经发送到第三方的调用不能保证
+在远端立即停止，但迟到结果不能覆盖 CANCELED。终态成功、失败和超时 Run 返回
+`RUN_STATUS_INVALID`，Runtime 不可达返回可重试的 `RUNTIME_UNAVAILABLE`。
 
 状态查询响应：
 
@@ -377,6 +553,7 @@ GET    /api/runs/{runId}/events
     "agentId": 1,
     "agentVersion": "1.0.0",
     "status": "QUEUED",
+    "currentStepNo": null,
     "createdAt": "2026-06-30T10:00:00",
     "updatedAt": "2026-06-30T10:00:00"
   },
@@ -522,17 +699,28 @@ POST /runtime/runs/{runId}/cancel
 }
 ```
 
-Runtime 返回：
+恢复或取消请求还必须携带 API 已认证的操作人：
+
+```json
+{
+  "tenantId": "default",
+  "runId": "run_001",
+  "requestedBy": "u001"
+}
+```
+
+Runtime 返回已提交的状态；启动接口仍使用 `ACCEPTED`，恢复和取消分别返回 `RUNNING`、
+`CANCELED`：
 
 ```json
 {
   "runId": "run_001",
-  "status": "ACCEPTED",
-  "message": "Runtime accepted the Run and moved it to PLANNING."
+  "status": "RUNNING",
+  "message": "Runtime resumed the Run."
 }
 ```
 
-`POST /runtime/runs/{runId}/start` 已实现，并与 Redis Consumer Group 复用同一个启动服务：
+三个接口已实现，其中 `start` 与 Redis Consumer Group 复用同一个启动服务：
 
 1. 只按 `tenantId + runId` 查询并锁定 Run；
 2. 仅允许 `QUEUED → PLANNING`；
@@ -541,7 +729,10 @@ Runtime 返回：
 5. 已进入 `PLANNING` 或后续状态时返回幂等 `ACCEPTED`；
 6. 路径和请求体 `runId` 不一致返回 `400`；
 7. 令牌错误返回 `401`，资源不存在返回 `404`，状态不允许返回 `409`；
-8. `resume` 和 `cancel` 尚未实现，当前受内部令牌保护并明确返回 `501`。
+8. `resume` 仅允许 `PAUSED → RUNNING`，`RUNNING` 幂等成功，且不能恢复待审核步骤；
+9. `cancel` 执行 `CANCELING → CANCELED`，关闭未完成执行事实，`CANCELED` 幂等成功；
+10. 两个控制接口重新验证 `requestedBy` 是当前租户 ACTIVE 账户；
+11. 路径不一致返回 `400`，操作人失活返回 `403`，资源不存在返回 `404`，状态不允许返回 `409`。
 
 Redis Consumer 在启动事务完成后异步执行 Planner，不新增面向用户的同步规划接口。Planner 只读取
 请求租户内固定版本 Agent 配置及已绑定且启用的 Tool Contract，模型返回严格 JSON 计划后由
@@ -560,7 +751,8 @@ AgentState、Trace 与 Audit。
 Tool Gateway 只调用精确 `tool_code` 注册的适配器，并在有界超时后校验输出 Schema。完成事务更新
 Tool Call、步骤、满足依赖的新 READY 步骤、Run 和可观测记录。HIGH、CRITICAL、显式需审核以及
 非幂等副作用 Tool 原子进入 `WAITING_REVIEW` 且不调用适配器。当前没有新增面向用户的工具执行
-API，`POST /api/tools/{id}/test` 仍未实现；生产工具适配器和 Human Review 处理仍属于后续任务。
+API，`POST /api/tools/{id}/test` 仍未实现；当前只显式提供默认关闭的 `policy_lookup` 生产
+Adapter，其他生产 Adapter 和 Human Review 处理仍属于后续任务。
 
 READY 的 SYNTHESIS 步骤由独立服务领取有限租约，读取当前租户、固定 Agent 版本、活动发起账户和
 已经通过 Tool Contract 校验的成功工具输出。模型请求不包含 tools，工具输出按不可信证据处理；
@@ -572,15 +764,42 @@ READY 的 SYNTHESIS 步骤由独立服务领取有限租约，读取当前租户
 
 ```text
 GET /api/runs/{runId}/events
+Authorization: Bearer <jwt>
+Accept: text/event-stream, application/json
+Last-Event-ID: <optional-event-id>
 ```
 
-事件示例：
+成功响应类型为 `text/event-stream`。连接建立前的认证、资源不存在、容量和服务不可用错误仍使用
+统一 JSON 响应，因此前端必须同时接受 `text/event-stream` 和 `application/json`。JWT 只能放在
+`Authorization` 请求头，不得放入 URL 查询参数。
 
-```json
-{
-  "runId": "run_001",
-  "status": "RUNNING",
-  "currentStepNo": 3,
-  "message": "正在执行条件匹配工具"
-}
+状态事件示例：
+
+```text
+id:QWJjZGVmZ2hpamts
+event:run-status
+retry:3000
+data:{"code":"0","message":"success","data":{"runId":"run_001","status":"RUNNING","currentStepNo":3,"updatedAt":"2026-07-27T15:00:00","terminal":false},"traceId":null}
 ```
+
+终态使用 `event:run-terminal` 和相同 data 结构，发送后服务端主动完成连接。终态由后端状态机判定：
+`SUCCEEDED`、`FAILED`、`CANCELED`、`TIMEOUT`。事件不包含 `user_task`、`input_json`、
+`final_output`、失败详情、Prompt、Tool 输入输出、Token 或密钥。
+
+实现规则：
+
+1. 订阅建立前验证 JWT、ACTIVE 用户、`tenantId + runId`；跨租户与不存在使用同一 `NOT_FOUND`，
+   并写 `run.events.subscribe` 失败审计。
+2. PostgreSQL 是状态事实源。API 使用最小字段投影读取状态，不依赖 Redis Pub/Sub、Kafka 或
+   浏览器提供的状态。
+3. 单个调度任务按 `tenantId + runId` 对连接分组，每个唯一 Run 每轮只查询一次数据库；不为每条
+   SSE 连接创建独立工作线程。
+4. 只在 `status`、`currentStepNo` 或 `updatedAt` 变化时发送业务事件；无变化时按配置发送 SSE
+   注释心跳，默认 15 秒。
+5. `Last-Event-ID` 用于重连去重。服务端不保存历史事件副本，重连读取并返回当前持久化快照；
+   客户端不应依赖接收每个中间瞬时状态。
+6. 默认连接寿命 10 分钟，到期后客户端携带最后事件 ID 重连。实例总连接和同租户用户连接均有
+   硬上限，超限返回 `429 / SSE_CAPACITY_EXCEEDED`。
+7. 前端 SSE 失败、超时、容量不足或代理不支持流式响应时，必须继续使用
+   `GET /api/runs/{runId}` 轮询，并对 SSE 重连执行最长 30 秒的退避。
+8. 成功查询和心跳不逐次写审计，避免长连接产生无价值高频审计；认证拒绝和跨租户访问仍保留证据。

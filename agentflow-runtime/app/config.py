@@ -41,6 +41,20 @@ class Settings(BaseSettings):
     )
     synthesis_retry_count: int = Field(default=2, ge=0, le=10)
     tool_gateway_max_timeout_seconds: int = Field(default=60, ge=1, le=300)
+    policy_lookup_enabled: bool = False
+    policy_lookup_base_url: str | None = None
+    policy_lookup_api_token: SecretStr | None = None
+    policy_lookup_connect_timeout_seconds: float = Field(
+        default=5.0,
+        gt=0,
+        le=30,
+    )
+    policy_lookup_max_response_bytes: int = Field(
+        default=262_144,
+        ge=1,
+        le=2_097_152,
+    )
+    policy_lookup_allow_insecure_http: bool = False
 
     runtime_internal_token: SecretStr = SecretStr("")
     runtime_consumer_enabled: bool = False
@@ -75,6 +89,8 @@ class Settings(BaseSettings):
             raise ValueError("启用 Runtime 消费者时必须提供至少 32 个字符的 RUNTIME_INTERNAL_TOKEN。")
         if not self.run_dispatch_stream_prefix.strip():
             raise ValueError("RUN_DISPATCH_STREAM_PREFIX 不能为空。")
+        if self.policy_lookup_enabled:
+            self._validate_policy_lookup()
         if self.runtime_consumer_enabled:
             if self.llm_provider != "openai_compatible":
                 raise ValueError("当前 Planner 只支持 LLM_PROVIDER=openai_compatible。")
@@ -98,6 +114,35 @@ class Settings(BaseSettings):
                     "RUNTIME_CONSUMER_CLAIM_IDLE_MS 必须大于单次 Planner、SYNTHESIS、"
                     "Tool Gateway 最大超时和租约缓冲，避免续租异常时消息被过早重复领取。"
                 )
+
+    def _validate_policy_lookup(self) -> None:
+        """验证首个生产适配器的固定地址、传输策略和独立服务令牌。"""
+        if self.policy_lookup_base_url is None:
+            raise ValueError("启用 policy_lookup 时必须配置 POLICY_LOOKUP_BASE_URL。")
+        parsed_base_url = urlparse(self.policy_lookup_base_url.strip())
+        if parsed_base_url.scheme not in {"http", "https"} or not parsed_base_url.hostname:
+            raise ValueError("POLICY_LOOKUP_BASE_URL 必须是有效 HTTP 或 HTTPS 地址。")
+        if (
+            parsed_base_url.username
+            or parsed_base_url.password
+            or parsed_base_url.query
+            or parsed_base_url.fragment
+        ):
+            raise ValueError(
+                "POLICY_LOOKUP_BASE_URL 不能包含用户信息、查询参数或片段。"
+            )
+        if (
+            parsed_base_url.scheme == "http"
+            and not self.policy_lookup_allow_insecure_http
+        ):
+            raise ValueError("policy_lookup 默认要求 HTTPS。")
+        if (
+            self.policy_lookup_api_token is None
+            or len(self.policy_lookup_api_token.get_secret_value().strip()) < 32
+        ):
+            raise ValueError(
+                "启用 policy_lookup 时必须配置至少 32 个字符的 POLICY_LOOKUP_API_TOKEN。"
+            )
 
 
 settings = Settings()

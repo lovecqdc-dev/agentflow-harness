@@ -2,9 +2,13 @@ import hmac
 
 from fastapi import APIRouter, Header, HTTPException, Request, status
 
-from app.run.models import RunStartDecision
-from app.run.service import RunStartService
-from app.schemas import RuntimeRunRequest, RuntimeRunResponse
+from app.run.models import RunControlDecision, RunStartDecision
+from app.run.service import RunControlService, RunStartService
+from app.schemas import (
+    RuntimeRunControlRequest,
+    RuntimeRunRequest,
+    RuntimeRunResponse,
+)
 
 router = APIRouter(prefix="/runs", tags=["runtime-runs"])
 
@@ -35,6 +39,17 @@ def _run_start_service(request: Request) -> RunStartService:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Runtime run service is not ready.",
+        )
+    return service
+
+
+def _run_control_service(request: Request) -> RunControlService:
+    """获取共享控制服务；数据库控制边界尚未就绪时拒绝请求。"""
+    service = getattr(request.app.state, "run_control_service", None)
+    if service is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Runtime run control service is not ready.",
         )
     return service
 
@@ -79,23 +94,91 @@ async def start_run(
     )
 
 
-@router.post("/{run_id}/resume", status_code=status.HTTP_501_NOT_IMPLEMENTED)
+@router.post("/{run_id}/resume", response_model=RuntimeRunResponse)
 async def resume_run(
     run_id: str,
+    body: RuntimeRunControlRequest,
     request: Request,
     internal_token: str | None = Header(default=None, alias="X-AgentFlow-Internal-Token"),
-) -> None:
-    """保留受保护的路由，但在恢复语义实现前绝不返回虚假的接受结果。"""
+) -> RuntimeRunResponse:
+    """恢复 PAUSED Run；普通恢复不能替代 WAITING_REVIEW 的审核结论。"""
     _require_internal_token(request, internal_token)
-    raise HTTPException(status_code=status.HTTP_501_NOT_IMPLEMENTED, detail="Run resume is not implemented.")
+    if body.run_id != run_id:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Path runId does not match request body.",
+        )
+    result = await _run_control_service(request).resume(
+        body.tenant_id,
+        run_id,
+        body.requested_by,
+        "INTERNAL_HTTP",
+    )
+    if result.decision in {
+        RunControlDecision.RESUMED,
+        RunControlDecision.ALREADY_APPLIED,
+    }:
+        return RuntimeRunResponse(
+            runId=run_id,
+            status=result.run_status or "RUNNING",
+            message=(
+                "Runtime resumed the Run."
+                if result.decision == RunControlDecision.RESUMED
+                else "Runtime already applied this resume request."
+            ),
+        )
+    _raise_control_error(result.decision, "resumed")
 
 
-@router.post("/{run_id}/cancel", status_code=status.HTTP_501_NOT_IMPLEMENTED)
+@router.post("/{run_id}/cancel", response_model=RuntimeRunResponse)
 async def cancel_run(
     run_id: str,
+    body: RuntimeRunControlRequest,
     request: Request,
     internal_token: str | None = Header(default=None, alias="X-AgentFlow-Internal-Token"),
-) -> None:
-    """保留受保护的路由，但在取消状态机实现前绝不返回虚假的接受结果。"""
+) -> RuntimeRunResponse:
+    """将允许状态下的 Run 原子取消，并使全部未完成执行租约失效。"""
     _require_internal_token(request, internal_token)
-    raise HTTPException(status_code=status.HTTP_501_NOT_IMPLEMENTED, detail="Run cancel is not implemented.")
+    if body.run_id != run_id:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Path runId does not match request body.",
+        )
+    result = await _run_control_service(request).cancel(
+        body.tenant_id,
+        run_id,
+        body.requested_by,
+        "INTERNAL_HTTP",
+    )
+    if result.decision in {
+        RunControlDecision.CANCELED,
+        RunControlDecision.ALREADY_APPLIED,
+    }:
+        return RuntimeRunResponse(
+            runId=run_id,
+            status=result.run_status or "CANCELED",
+            message=(
+                "Runtime canceled the Run."
+                if result.decision == RunControlDecision.CANCELED
+                else "Runtime already applied this cancel request."
+            ),
+        )
+    _raise_control_error(result.decision, "canceled")
+
+
+def _raise_control_error(decision: RunControlDecision, operation: str) -> None:
+    """将稳定控制决策映射为不泄露数据库细节的内部 HTTP 状态。"""
+    if decision == RunControlDecision.NOT_FOUND:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Run not found.",
+        )
+    if decision == RunControlDecision.REQUESTER_INACTIVE:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Run control requester is not active.",
+        )
+    raise HTTPException(
+        status_code=status.HTTP_409_CONFLICT,
+        detail=f"Run cannot be {operation} from its current state.",
+    )

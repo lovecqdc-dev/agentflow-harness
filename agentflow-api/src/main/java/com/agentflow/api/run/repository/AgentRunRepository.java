@@ -3,6 +3,7 @@ package com.agentflow.api.run.repository;
 import com.agentflow.api.run.AgentRunStatus;
 import com.agentflow.api.run.dto.CreateAgentRunRequest;
 import com.agentflow.api.run.model.AgentRun;
+import com.agentflow.api.run.model.RunStatusSnapshot;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -79,13 +80,42 @@ public class AgentRunRepository {
         List<AgentRun> runs = jdbcTemplate.query(
                 """
                 SELECT id, tenant_id, run_id, agent_id, agent_version, user_id, user_task, task_type, input_json,
-                       status, created_at, updated_at
+                       current_step_no, status, created_at, updated_at
                 FROM agent_run
                 WHERE tenant_id = ? AND run_id = ?
                 """,
                 (resultSet, rowNum) -> map(resultSet), tenantId, runId
         );
         return runs.stream().findFirst();
+    }
+
+    /**
+     * 为 SSE 高频刷新读取最小状态投影。
+     *
+     * <p>查询始终包含 tenant_id，且不会把任务、输入、最终输出或失败详情加载到 Java 内存。
+     * 即使未来调用方误序列化该对象，也不存在通过状态流泄露这些字段的可能。</p>
+     */
+    public Optional<RunStatusSnapshot> findStatusByTenantAndRunId(String tenantId, String runId) {
+        List<RunStatusSnapshot> snapshots = jdbcTemplate.query(
+                """
+                SELECT run_id, status, current_step_no, updated_at
+                FROM agent_run
+                WHERE tenant_id = ? AND run_id = ?
+                """,
+                (resultSet, rowNum) -> {
+                    Timestamp updatedAt = resultSet.getTimestamp("updated_at");
+                    Integer currentStepNo = resultSet.getObject("current_step_no", Integer.class);
+                    return new RunStatusSnapshot(
+                            resultSet.getString("run_id"),
+                            AgentRunStatus.valueOf(resultSet.getString("status")),
+                            currentStepNo,
+                            updatedAt == null ? null : updatedAt.toLocalDateTime()
+                    );
+                },
+                tenantId,
+                runId
+        );
+        return snapshots.stream().findFirst();
     }
 
     /** PostgreSQL 使用 JSONB 绑定，H2 集成测试结构使用等价文本表示。 */
@@ -115,6 +145,7 @@ public class AgentRunRepository {
                     resultSet.getString("user_task"),
                     resultSet.getString("task_type"),
                     input == null ? null : objectMapper.readTree(input),
+                    resultSet.getObject("current_step_no", Integer.class),
                     AgentRunStatus.valueOf(resultSet.getString("status")),
                     createdAt == null ? null : createdAt.toLocalDateTime(),
                     updatedAt == null ? null : updatedAt.toLocalDateTime()

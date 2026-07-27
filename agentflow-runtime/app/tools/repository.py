@@ -287,12 +287,21 @@ class PostgresToolGatewayRepository:
                     prepared_call.claim_token,
                 )
                 if call_row is None:
+                    run_row = await connection.fetchrow(
+                        """
+                        SELECT status
+                        FROM agent_run
+                        WHERE tenant_id = $1 AND run_id = $2
+                        """,
+                        invocation.tenant_id,
+                        invocation.run_id,
+                    )
                     return ToolExecutionResult(
                         ToolExecutionStatus.IN_PROGRESS,
                         None,
                         None,
                         "TOOL_CALL_CLAIM_LOST",
-                        "RUNNING",
+                        None if run_row is None else run_row["status"],
                     )
 
                 locked = await self._lock_step(connection, invocation)
@@ -1236,6 +1245,7 @@ class PostgresToolGatewayRepository:
             retryableStepNos=by_status.get("FAILED_RETRYABLE", []),
             completedStepNos=by_status.get("SUCCEEDED", []),
             failedStepNos=by_status.get("FAILED_TERMINAL", []),
+            canceledStepNos=by_status.get("CANCELED", []),
             outputs=outputs,
         )
         inserted = await connection.execute(
@@ -1243,7 +1253,7 @@ class PostgresToolGatewayRepository:
             INSERT INTO agent_state_snapshot
             (tenant_id, run_id, snapshot_id, snapshot_version, step_no,
              snapshot_type, state_json, created_at)
-            VALUES ($1, $2, $3, 1, $4, $5, $6::jsonb, NOW())
+            VALUES ($1, $2, $3, 2, $4, $5, $6::jsonb, NOW())
             ON CONFLICT (tenant_id, run_id, snapshot_id) DO NOTHING
             """,
             tenant_id,

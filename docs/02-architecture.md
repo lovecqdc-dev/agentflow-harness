@@ -209,8 +209,18 @@ Gateway 使用精确 `tool_code` 注册表，
 没有注册的工具失败关闭；HIGH、CRITICAL、显式需审核和非幂等副作用工具进入
 `WAITING_REVIEW`，不会调用适配器。调用使用确定性幂等键、有限租约和重试预算，适配器前后分别
 提交数据库事务。SYNTHESIS 使用独立有限租约和 claim token，在事务外调用无工具模型；模型输出
-必须是 JSON 对象，并在 Agent Output Schema 校验后才能写入 `final_output`。审核处理接口、运行
-明细查询和真实生产适配器尚未实现。
+必须是 JSON 对象，并在 Agent Output Schema 校验后才能写入 `final_output`。恢复和取消控制已经
+实现；暂停、审核处理接口和其他生产适配器尚未实现。
+
+首个生产适配器 `policy_lookup` 是固定上游路径的只读窄客户端。它只能由部署配置显式启用，
+默认要求 HTTPS，使用独立服务令牌，不接受模型提供地址且不跟随重定向；输入输出通过 Adapter
+类型模型和 Tool Contract Schema 两层校验，网络超时和响应大小都有硬上限。该实现不提供通用
+HTTP、SQL、文件或 Shell 能力。
+
+公共 Run 控制由 `agentflow-api` 完成 JWT、租户和状态机前置校验，再通过固定 Runtime 地址和
+独立服务令牌调用短事务。Runtime 重新确认操作人属于同租户且 ACTIVE。恢复提交后 API 只重新激活
+PostgreSQL outbox，由 Redis 异步继续执行；取消在 Runtime 内按 Tool Call → Run/Step 的固定锁顺序
+关闭未完成执行和租约，迟到结果因 claim token 失效不能反写终态。
 
 ## 5. 架构原则
 
@@ -251,6 +261,11 @@ Redis 不作为事实源，只做：
 4. 运行状态；
 5. SSE 推送辅助。
 
+当前 SSE Run 状态流不使用 Redis 推送辅助，而由 `agentflow-api` 按
+`tenantId + runId` 对活动连接分组后读取 PostgreSQL 最小状态投影。这样 Redis Stream 仍只承担
+异步 Run 投递，状态流不会把队列数据误当成最终状态。每个唯一 Run 每轮只产生一次数据库查询，
+服务端不为每个浏览器连接创建独立线程，并通过实例总量、同用户数量、连接寿命和心跳间隔限制资源。
+
 当前 Run 队列使用 Redis Stream。Stream key 采用
 `agentflow:tenant:{base64url(tenantId)}:run-dispatch`，避免跨租户共享队列或由租户文本改变 key 结构。
 Runtime 使用增量 `SCAN` 发现动态租户 Stream，消费前重新计算租户 key 并与消息所属 Stream 比较。
@@ -289,6 +304,10 @@ Agent Run 不允许同步长时间阻塞 HTTP 请求。
 3. WebSocket，可选；
 
 查看进度。
+
+当前 Web 工作台优先使用受 JWT 保护的 `GET /api/runs/{runId}/events`。浏览器使用 fetch 流读取，
+使 Bearer Token 只进入请求头；SSE 断线、容量不足或代理不支持流式响应时自动回退到状态轮询。
+重连只保证获取 PostgreSQL 最新快照，不承诺回放所有中间瞬时状态。
 
 ## 6. 部署架构
 

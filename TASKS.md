@@ -28,18 +28,19 @@
 - [x] Implement Run status machine.
 - [x] Implement Redis queue for async run dispatch.
 - [x] Implement Runtime Redis Consumer Group and internal start contract.
-- [ ] Implement Runtime resume/cancel APIs.
+- [x] Implement Runtime resume/cancel APIs.
 - [x] Implement Planner.
 - [x] Implement Executor start contract and first AgentState snapshot.
 - [x] Execute one READY Tool step through the governed Tool Gateway.
 - [x] Implement Executor step execution loop.
 - [x] Implement SYNTHESIS with strict final Output Schema validation.
 - [x] Implement Tool Gateway governance foundation.
-- [ ] Implement concrete governed Tool adapters.
+- [x] Implement the first concrete governed Tool adapter (`policy_lookup`).
+- [ ] Implement additional concrete governed Tool adapters.
 - [x] Implement AgentState snapshots for Executor, Tool, and Synthesis transitions.
 - [x] Implement Trace Span records for the current Run execution chain.
 - [x] Implement Step, Tool Call, AgentState, and Trace query APIs.
-- [ ] Implement SSE run status stream.
+- [x] Implement SSE run status stream.
 
 ## Phase 4: Management Console
 
@@ -52,6 +53,6 @@
 
 ## Suggested Next Codex Task
 
-Implement the first concrete governed production Tool adapter. It must use an exact `tool_code`, a narrow typed client,
-bounded timeout and response size, no generic HTTP/SQL/shell fallback, and Tool Gateway input/output Schema enforcement.
-Use a controlled local fake upstream for tests before any real external credential is introduced.
+Implement the Human Review processing foundation. Persist review decisions with tenant and reviewer checks, enforce
+legal `WAITING_REVIEW` transitions, resume approved governed Tool Calls through the existing asynchronous Run chain,
+reject without executing side effects, and write AgentState, Trace, and Audit evidence transactionally.

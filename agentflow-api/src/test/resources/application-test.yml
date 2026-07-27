@@ -17,3 +17,17 @@ agentflow:
   # 集成测试验证持久化 outbox，不依赖本地 Redis 服务。
   dispatch:
     enabled: false
+  runtime:
+    base-url: http://runtime.test
+    internal-token: runtime-control-test-token-at-least-32-characters
+    connect-timeout-seconds: 1
+    request-timeout-seconds: 2
+  # 集成测试使用较低容量验证连接上限，调度间隔保持足够长以避免测试间异步干扰。
+  sse:
+    enabled: true
+    poll-interval-ms: 60000
+    heartbeat-interval-ms: 1000
+    connection-timeout-ms: 30000
+    max-connections: 4
+    max-connections-per-user: 2
+    client-reconnect-ms: 1000

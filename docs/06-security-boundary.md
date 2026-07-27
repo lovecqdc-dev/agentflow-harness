@@ -158,6 +158,26 @@ audit:view
     请求新工具或触发任何副作用。
 23. SYNTHESIS 必须使用有限上下文、严格 JSON 对象解析、Agent Output Schema 校验、有限重试和
     claim token；未通过后端校验的模型结果不得写入 `final_output`。
+24. `policy_lookup` 只能调用部署配置中的固定政策服务基地址和 `/v1/policies/lookup` 路径；
+    Planner、用户输入和 Tool Contract 都不能覆盖目标 URL，适配器不得跟随重定向。
+25. `policy_lookup` 默认只允许 HTTPS，服务令牌只能从 `POLICY_LOOKUP_API_TOKEN` 注入，不得写入
+    Tool Contract、Trace、Audit 或错误消息；受控本地假上游验证才允许显式开启 HTTP。
+26. 生产 Adapter 必须限制连接和总调用超时、响应字节数及集合字段数量，并在输出进入 AgentState
+    或 SYNTHESIS 证据前完成严格结构校验。
+27. 公共 resume/cancel 必须先通过 JWT、租户隐藏和状态机校验；API 调用 Runtime 时只能使用固定
+    `RUNTIME_BASE_URL`，不得跟随重定向，内部令牌不得进入 URL、响应或日志。
+28. Runtime 不能只信任内部令牌中的调用意图，还必须按 `tenantId + runId` 锁定事实行，并确认
+    `requestedBy` 仍是同租户 ACTIVE 账户。
+29. 取消必须清除未完成步骤和活动调用的 claim token/租约。已经发出的外部请求可以返回，但完成
+    事务必须因 claim 丢失或 CANCELED 状态拒绝迟到结果。
+30. Run SSE 订阅必须在建立长连接前完成 JWT、ACTIVE 用户和 `tenantId + runId` 校验；跨租户
+    访问必须使用与不存在资源相同的 404，并写失败审计。
+31. SSE 事件只能包含 Run ID、状态、当前步骤、更新时间和终态标记；不得包含任务、输入、输出、
+    Prompt、Tool 参数、错误详情、用户身份、Token 或密钥。
+32. Web 不得把 JWT 放入 SSE URL。由于原生 EventSource 无法设置 Authorization，请使用同源
+    fetch 流，并同时接受事件流和统一 JSON 错误响应。
+33. SSE 必须设置实例总连接、同租户用户连接、连接寿命和心跳边界；容量不足返回 429，客户端
+    使用普通租户范围状态轮询降级。
 
 ## 8. 敏感数据保护
 
@@ -188,6 +208,8 @@ audit:view
 21. Web 页面不得直接展示未知服务端错误正文；认证、资源不可见、网络和系统错误只映射为受控文案。
 22. Vite 开发服务器默认只监听 loopback；生产前端必须编译为静态文件并通过同源 Nginx `/api`
     反向代理访问后端。
+23. SSE `Last-Event-ID` 只能保存服务端生成的状态指纹，不得编码 Token、租户、用户或敏感业务
+    数据；Nginx 必须关闭该端点缓冲，不能改写 Authorization 请求头。
 
 ## 9. 审计事件
 

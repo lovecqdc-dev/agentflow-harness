@@ -5,6 +5,7 @@ import com.agentflow.api.agent.model.AgentConfig;
 import com.agentflow.api.agent.repository.AgentConfigRepository;
 import com.agentflow.api.audit.AuditLogService;
 import com.agentflow.api.common.ResourceNotFoundException;
+import com.agentflow.api.common.RunStatusInvalidException;
 import com.agentflow.api.common.ValidationException;
 import com.agentflow.api.context.CurrentUser;
 import com.agentflow.api.context.TenantContext;
@@ -13,6 +14,7 @@ import com.agentflow.api.run.dto.AgentRunResponse;
 import com.agentflow.api.run.dto.CreateAgentRunRequest;
 import com.agentflow.api.run.dispatch.RunDispatchOutboxService;
 import com.agentflow.api.run.model.AgentRun;
+import com.agentflow.api.run.control.RuntimeRunControlClient;
 import com.agentflow.api.run.repository.AgentRunRepository;
 import com.agentflow.api.run.repository.RunTraceRepository;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -35,16 +37,20 @@ public class AgentRunService {
     private final RunTraceRepository runTraceRepository;
     private final AgentRunStateMachine stateMachine;
     private final RunDispatchOutboxService dispatchOutboxService;
+    private final RuntimeRunControlClient runtimeRunControlClient;
     private final AuditLogService auditLogService;
 
     public AgentRunService(AgentConfigRepository agentConfigRepository, AgentRunRepository agentRunRepository,
                            RunTraceRepository runTraceRepository, AgentRunStateMachine stateMachine,
-                           RunDispatchOutboxService dispatchOutboxService, AuditLogService auditLogService) {
+                           RunDispatchOutboxService dispatchOutboxService,
+                           RuntimeRunControlClient runtimeRunControlClient,
+                           AuditLogService auditLogService) {
         this.agentConfigRepository = agentConfigRepository;
         this.agentRunRepository = agentRunRepository;
         this.runTraceRepository = runTraceRepository;
         this.stateMachine = stateMachine;
         this.dispatchOutboxService = dispatchOutboxService;
+        this.runtimeRunControlClient = runtimeRunControlClient;
         this.auditLogService = auditLogService;
     }
 
@@ -98,6 +104,143 @@ public class AgentRunService {
                     throw new ResourceNotFoundException("Run not found.");
                 });
         return AgentRunResponse.from(run);
+    }
+
+    /**
+     * 请求 Runtime 恢复 PAUSED Run，并在确认数据库已进入 RUNNING 后重新激活可靠投递 outbox。
+     *
+     * <p>RUNNING 被允许作为幂等重试状态：如果 Runtime 已提交恢复、但 API 在重新激活 outbox 前
+     * 中断，调用方重试仍可补齐投递。HTTP 请求本身不会执行 Planner、Tool 或 Synthesis。</p>
+     */
+    public AgentRunResponse resume(String runId) {
+        CurrentUser currentUser = UserContext.require();
+        String tenantId = TenantContext.requireTenantId();
+        AgentRun run = requireRunForControl(tenantId, currentUser, runId, "run.resume.request");
+        if (run.status() == AgentRunStatus.PAUSED) {
+            stateMachine.requireTransition(AgentRunStatus.PAUSED, AgentRunStatus.RUNNING);
+        } else if (run.status() != AgentRunStatus.RUNNING) {
+            rejectControlStatus(tenantId, currentUser, run, "run.resume.request");
+        }
+
+        try {
+            runtimeRunControlClient.resume(tenantId, runId, currentUser.userId());
+            dispatchOutboxService.reactivate(tenantId, runId);
+        } catch (RuntimeException exception) {
+            auditLogService.recordFailure(
+                    tenantId,
+                    currentUser.userId(),
+                    "run.resume.request",
+                    RESOURCE_TYPE,
+                    runId,
+                    Map.of("reason", exception.getClass().getSimpleName()),
+                    "MEDIUM"
+            );
+            throw exception;
+        }
+        auditLogService.record(
+                tenantId,
+                currentUser.userId(),
+                "run.resume.request",
+                RESOURCE_TYPE,
+                runId,
+                Map.of("status", AgentRunStatus.RUNNING.name()),
+                "SUCCESS",
+                "MEDIUM"
+        );
+        return AgentRunResponse.from(
+                agentRunRepository.findByTenantAndRunId(tenantId, runId).orElseThrow()
+        );
+    }
+
+    /**
+     * 请求 Runtime 取消 Run。Runtime 在返回前完成 CANCELING → CANCELED 和未完成步骤清理，
+     * API 只记录用户控制请求，不在业务服务中直接改写 Runtime 执行事实。
+     */
+    public AgentRunResponse cancel(String runId) {
+        CurrentUser currentUser = UserContext.require();
+        String tenantId = TenantContext.requireTenantId();
+        AgentRun run = requireRunForControl(tenantId, currentUser, runId, "run.cancel.request");
+        if (run.status() == AgentRunStatus.RUNNING
+                || run.status() == AgentRunStatus.WAITING_REVIEW
+                || run.status() == AgentRunStatus.PAUSED) {
+            stateMachine.requireTransition(run.status(), AgentRunStatus.CANCELING);
+        } else if (run.status() != AgentRunStatus.CANCELING
+                && run.status() != AgentRunStatus.CANCELED) {
+            rejectControlStatus(tenantId, currentUser, run, "run.cancel.request");
+        }
+
+        try {
+            runtimeRunControlClient.cancel(tenantId, runId, currentUser.userId());
+        } catch (RuntimeException exception) {
+            auditLogService.recordFailure(
+                    tenantId,
+                    currentUser.userId(),
+                    "run.cancel.request",
+                    RESOURCE_TYPE,
+                    runId,
+                    Map.of("reason", exception.getClass().getSimpleName()),
+                    "MEDIUM"
+            );
+            throw exception;
+        }
+        auditLogService.record(
+                tenantId,
+                currentUser.userId(),
+                "run.cancel.request",
+                RESOURCE_TYPE,
+                runId,
+                Map.of("status", AgentRunStatus.CANCELED.name()),
+                "SUCCESS",
+                "MEDIUM"
+        );
+        return AgentRunResponse.from(
+                agentRunRepository.findByTenantAndRunId(tenantId, runId).orElseThrow()
+        );
+    }
+
+    /**
+     * 控制接口沿用状态查询的租户隐藏规则，并为拒绝访问保存独立审计。
+     */
+    private AgentRun requireRunForControl(
+            String tenantId,
+            CurrentUser currentUser,
+            String runId,
+            String action) {
+        return agentRunRepository.findByTenantAndRunId(tenantId, runId)
+                .orElseGet(() -> {
+                    auditLogService.recordFailure(
+                            tenantId,
+                            currentUser.userId(),
+                            action,
+                            RESOURCE_TYPE,
+                            runId,
+                            Map.of("runId", runId),
+                            "MEDIUM"
+                    );
+                    throw new ResourceNotFoundException("Run not found.");
+                });
+    }
+
+    /**
+     * 在调用 Runtime 前拒绝不属于状态机的控制请求，并保存当前非敏感状态。
+     */
+    private void rejectControlStatus(
+            String tenantId,
+            CurrentUser currentUser,
+            AgentRun run,
+            String action) {
+        auditLogService.recordFailure(
+                tenantId,
+                currentUser.userId(),
+                action,
+                RESOURCE_TYPE,
+                run.runId(),
+                Map.of("currentStatus", run.status().name()),
+                "MEDIUM"
+        );
+        throw new RunStatusInvalidException(
+                "Run cannot be controlled from status " + run.status().name() + "."
+        );
     }
 
     /**

@@ -389,6 +389,14 @@ class RedisRunConsumer:
                 StepExecutionDecision.NO_READY_STEP,
                 StepExecutionDecision.SYNTHESIS_READY,
             }:
+                if step_result.run_status in {
+                    "SUCCEEDED",
+                    "PARTIAL_SUCCEEDED",
+                    "FAILED",
+                    "CANCELED",
+                    "TIMEOUT",
+                }:
+                    return True
                 LOGGER.info(
                     "步骤暂时不能继续推进，消息保留在 Pending，runId=%s，decision=%s",
                     self._safe_log_identifier(run_id),

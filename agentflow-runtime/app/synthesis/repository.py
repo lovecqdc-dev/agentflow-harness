@@ -938,6 +938,7 @@ class PostgresSynthesisRepository:
             retryableStepNos=by_status.get("FAILED_RETRYABLE", []),
             completedStepNos=by_status.get("SUCCEEDED", []),
             failedStepNos=by_status.get("FAILED_TERMINAL", []),
+            canceledStepNos=by_status.get("CANCELED", []),
             outputs=outputs,
         )
         snapshot_id = self._snapshot_id(
@@ -951,7 +952,7 @@ class PostgresSynthesisRepository:
             INSERT INTO agent_state_snapshot
             (tenant_id, run_id, snapshot_id, snapshot_version, step_no,
              snapshot_type, state_json, created_at)
-            VALUES ($1, $2, $3, 1, $4, $5, $6::jsonb, NOW())
+            VALUES ($1, $2, $3, 2, $4, $5, $6::jsonb, NOW())
             ON CONFLICT (tenant_id, run_id, snapshot_id) DO NOTHING
             """,
             context.tenant_id,

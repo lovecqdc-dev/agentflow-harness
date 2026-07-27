@@ -44,3 +44,41 @@ def test_claim_idle_must_exceed_planner_and_tool_timeout():
 
     with pytest.raises(ValueError, match="CLAIM_IDLE_MS"):
         settings.validate_runtime()
+
+
+def test_enabled_policy_lookup_requires_fixed_https_url_and_service_token():
+    """启用生产适配器时，启动校验必须拒绝缺失地址、明文传输和短令牌。"""
+    missing_url = Settings(
+        policy_lookup_enabled=True,
+        policy_lookup_api_token="policy-test-token-at-least-32-characters",
+    )
+    with pytest.raises(ValueError, match="POLICY_LOOKUP_BASE_URL"):
+        missing_url.validate_runtime()
+
+    insecure_url = Settings(
+        policy_lookup_enabled=True,
+        policy_lookup_base_url="http://policy.example.test",
+        policy_lookup_api_token="policy-test-token-at-least-32-characters",
+    )
+    with pytest.raises(ValueError, match="HTTPS"):
+        insecure_url.validate_runtime()
+
+    short_token = Settings(
+        policy_lookup_enabled=True,
+        policy_lookup_base_url="https://policy.example.test",
+        policy_lookup_api_token="too-short",
+    )
+    with pytest.raises(ValueError, match="POLICY_LOOKUP_API_TOKEN"):
+        short_token.validate_runtime()
+
+
+def test_policy_lookup_allows_explicit_local_http_for_controlled_validation():
+    """本地假上游可显式允许 HTTP，但该开关默认关闭且不改变生产默认值。"""
+    settings = Settings(
+        policy_lookup_enabled=True,
+        policy_lookup_base_url="http://127.0.0.1:18080",
+        policy_lookup_api_token="policy-test-token-at-least-32-characters",
+        policy_lookup_allow_insecure_http=True,
+    )
+
+    settings.validate_runtime()

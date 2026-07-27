@@ -497,6 +497,35 @@ def test_waiting_review_tool_step_is_durably_acknowledged():
     assert redis.acks == [(stream, "agentflow-runtime", "13-0")]
 
 
+def test_late_step_result_after_cancel_acknowledges_pending_message():
+    """取消已提交后，迟到调用不能让原消息永久留在 Pending。"""
+    stream = build_run_stream_key("agentflow:tenant", "default")
+    redis = FakeRedis()
+    start_service = FakeRunStartService(
+        RunStartResult(RunStartDecision.ALREADY_ACCEPTED, "RUNNING")
+    )
+    executor_service = FakeExecutorService(
+        step_result=StepExecutionResult(
+            StepExecutionDecision.IN_PROGRESS,
+            "CANCELED",
+        )
+    )
+    consumer = _consumer(
+        redis,
+        start_service,
+        executor_service=executor_service,
+    )
+
+    acknowledged = asyncio.run(
+        consumer.handle_message(stream, "13-cancel-0", _fields())
+    )
+
+    assert acknowledged is True
+    assert redis.acks == [
+        (stream, "agentflow-runtime", "13-cancel-0")
+    ]
+
+
 def test_successful_tool_steps_continue_until_run_is_terminal():
     """前一步成功但 Run 仍在运行时，应立即从数据库重选下一步，最终终态后才 ACK。"""
     stream = build_run_stream_key("agentflow:tenant", "default")

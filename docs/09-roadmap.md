@@ -276,13 +276,13 @@ Memory Guard
 
 当前 JWT、租户上下文、配置中心、Agent Run 异步投递、Planner、Executor 多步骤调度、Tool
 Gateway 基础治理、SYNTHESIS 严格输出校验、对应 AgentState/Trace/Audit、租户范围 Run
-明细查询，以及前端认证壳层和只读 Run 工作台已经完成。
+明细查询、租户范围 SSE 状态推送，以及前端认证壳层和只读 Run 工作台已经完成。SSE 以
+PostgreSQL 为事实源，具备 JWT/租户校验、最小事件、心跳、重连、容量限制和轮询降级。
 
 当前最优先做：
 
-1. 第一个受治理的生产 Tool 适配器；
-2. Runtime resume/cancel；
-3. SSE 状态推送；
-4. Human Review 处理闭环；
-5. Agent 与 Tool 配置管理页面；
-6. Structured Output 自动修复与失败诊断。
+1. Human Review 处理闭环；
+2. Agent 与 Tool 配置管理页面；
+3. 其他受治理的生产 Tool 适配器；
+4. Structured Output 自动修复与失败诊断；
+5. Run pause 与 timeout 闭环。

@@ -4,6 +4,13 @@
 
 ### Changed
 
+- The Run workspace now prefers authenticated SSE state updates and retains five-second polling during stream failures, capacity limits, proxy incompatibility, or reconnect backoff.
+- Regular Run status responses now include the safe `currentStepNo` field so polling fallback and SSE render the same progress indicator.
+- Nginx now routes the real `/api/runs/{runId}/events` endpoint without buffering and keeps the upstream connection open beyond the configured stream lifetime.
+- JWT request context now restores the already-validated immutable user snapshot during Servlet ASYNC completion dispatch, while initial requests still revalidate Token and ACTIVE account state.
+- New AgentState snapshots use contract `1.1` / row version `2` and include an explicit `canceledStepNos` collection; existing `1.0` / version `1` history remains unchanged.
+- Runtime consumers now acknowledge stale in-flight results after a concurrent terminal transition instead of leaving canceled Run messages pending.
+- Runtime deployment now exposes a default-disabled `policy_lookup` configuration with a fixed upstream base URL, independent service token, HTTPS-by-default transport, and bounded response size.
 - The frontend now registers only the Element Plus controls it uses and lazy-loads route views, reducing the main production JavaScript bundle from about 1,047 kB to about 444 kB.
 - The Vite development server now binds to loopback by default; production remains a static Nginx build.
 - Request-validation and unexpected API exceptions now return fixed messages instead of exposing passwords, DTO contents, JDBC SQL, connection details, or persisted data.
@@ -25,6 +32,18 @@
 
 ### Added
 
+- JWT-protected, tenant-scoped `GET /api/runs/{runId}/events` with PostgreSQL latest-state snapshots, unified SSE data envelopes, deterministic event IDs, heartbeats, terminal completion, and cross-tenant rejection audit.
+- Grouped SSE polling with no per-connection worker thread, plus configurable instance/user capacity, connection lifetime, heartbeat, database poll, and client reconnect bounds.
+- Fetch-based browser SSE parsing with Authorization headers, incremental network-chunk handling, event-size limits, Last-Event-ID reconnects, current-step updates, lifecycle cancellation, bounded backoff, and polling fallback.
+- SSE integration tests covering authentication, tenant concealment, sensitive-field omission, status-to-terminal delivery, automatic completion, and per-user 429 enforcement.
+- JWT-protected `POST /api/runs/{runId}/resume` and `POST /api/runs/{runId}/cancel` control endpoints with tenant concealment, state validation, safe retry behavior, and unified responses.
+- Fixed-address Runtime control client with a separate internal service token, redirect blocking, bounded connection/request timeouts, and stable 404/409/503 error mapping.
+- Service-token-protected Runtime resume/cancel contracts that revalidate the ACTIVE requester and persist state, AgentState, Trace, and Audit in PostgreSQL transactions.
+- Transactional cancellation cleanup for unfinished Agent Steps, active Tool Calls, pending Human Review records, execution Trace, claim tokens, and leases, preventing late external results from overwriting CANCELED.
+- Reliable resume redispatch by reactivating the Run's existing PostgreSQL outbox event after Runtime commits `PAUSED → RUNNING`.
+- First concrete governed Tool adapter, `policy_lookup`, registered only by its API-compatible exact tool code and implemented as a narrow read-only client for the fixed `/v1/policies/lookup` upstream path.
+- Strict typed policy lookup input/output validation, tenant header propagation, redirect rejection, bounded network/resource handling, and retryable/permanent upstream failure classification.
+- Controlled fake-upstream tests for successful policy lookup, invalid contracts, status mapping, response limits, network failures, registry enablement, and secret-safe errors.
 - Authenticated Vue management-console shell with login, session restoration through `/api/auth/me`, protected routes, trusted tenant/user context, and logout.
 - Read-only Run workspace with status lookup, Step/Tool Call/AgentState/Trace tabs, independent pagination, manual refresh, and active-Run polling.
 - Responsive browser validation for desktop and mobile layouts, login/logout, detail loading, and session restoration.

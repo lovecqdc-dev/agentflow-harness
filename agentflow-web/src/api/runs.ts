@@ -1,12 +1,34 @@
-import { apiRequest } from './client'
+import {
+  apiEventStream,
+  apiRequest,
+  type ApiStreamEvent,
+} from './client'
 
 export interface AgentRun {
   runId: string
   agentId: number
   agentVersion: string
   status: string
+  currentStepNo: number | null
   createdAt: string
   updatedAt: string
+}
+
+/** SSE 状态事件只包含页面实时刷新所需的最小 Run 字段。 */
+export interface RunStatusEvent {
+  runId: string
+  status: string
+  currentStepNo: number | null
+  updatedAt: string
+  terminal: boolean
+}
+
+/** 状态流调用选项；AbortSignal 用于切换 Run、退出登录和卸载页面时立即断开连接。 */
+export interface RunStatusStreamOptions {
+  signal: AbortSignal
+  lastEventId?: string | null
+  onOpen?: () => void
+  onEvent: (event: ApiStreamEvent<RunStatusEvent>) => void
 }
 
 export interface DetailPage<T> {
@@ -71,6 +93,19 @@ export interface TraceSpan {
 /** 查询当前租户可见的 Run 安全元数据。 */
 export function getRun(runId: string): Promise<AgentRun> {
   return apiRequest<AgentRun>(`/runs/${encodeURIComponent(runId)}`)
+}
+
+/**
+ * 建立当前 Run 的受认证状态流。调用方负责重连策略，底层客户端负责 SSE 分块解析和统一响应校验。
+ */
+export function streamRunEvents(
+  runId: string,
+  options: RunStatusStreamOptions,
+): Promise<void> {
+  return apiEventStream<RunStatusEvent>(
+    `/runs/${encodeURIComponent(runId)}/events`,
+    options,
+  )
 }
 
 /** 查询不含步骤输入和 Planner 参数草稿的步骤页。 */

@@ -8,6 +8,7 @@ import {
   getRunSteps,
   getRunToolCalls,
   getRunTraces,
+  streamRunEvents,
   type AgentRun,
   type AgentStateSnapshot,
   type AgentStep,
@@ -39,11 +40,17 @@ const runLoading = ref(false)
 const refreshing = ref(false)
 const pageError = ref('')
 const autoRefresh = ref(true)
+const currentStepNo = ref<number | null>(null)
 const steps = reactive(createPageState<AgentStep>())
 const toolCalls = reactive(createPageState<ToolCall>())
 const states = reactive(createPageState<AgentStateSnapshot>())
 const traces = reactive(createPageState<TraceSpan>())
 let pollingTimer: number | null = null
+let streamController: AbortController | null = null
+let streamReconnectTimer: number | null = null
+let streamConnected = false
+let streamFailureCount = 0
+let lastStreamEventId: string | null = null
 
 const selectedRunId = computed(() => {
   const value = route.params.runId
@@ -57,7 +64,9 @@ const isTerminal = computed(() => run.value ? terminalStatuses.has(run.value.sta
 watch(
   selectedRunId,
   async (runId) => {
-    stopPolling()
+    stopLiveUpdates()
+    lastStreamEventId = null
+    streamFailureCount = 0
     resetWorkspace()
     runIdInput.value = runId
     if (!runId) {
@@ -65,7 +74,7 @@ watch(
     }
     await loadRun(true)
     await loadActiveDetail()
-    schedulePolling()
+    startLiveUpdates()
   },
   { immediate: true },
 )
@@ -77,10 +86,16 @@ watch(activeTab, async () => {
   }
 })
 
-/** 根据开关和 Run 终态重新安排轮询，终态记录不会继续产生网络请求。 */
-watch([autoRefresh, isTerminal], schedulePolling)
+/** 自动刷新开启时优先建立 SSE，关闭或进入终态时立即释放长连接和轮询定时器。 */
+watch([autoRefresh, isTerminal], () => {
+  if (!autoRefresh.value || isTerminal.value) {
+    stopLiveUpdates()
+  } else {
+    startLiveUpdates()
+  }
+})
 
-onBeforeUnmount(stopPolling)
+onBeforeUnmount(stopLiveUpdates)
 
 /** 将输入的 Run ID 写入路由，浏览器前进后退可恢复选择。 */
 async function openRun(): Promise<void> {
@@ -108,7 +123,9 @@ async function loadRun(initial: boolean): Promise<void> {
     refreshing.value = true
   }
   try {
-    run.value = await getRun(selectedRunId.value)
+    const latestRun = await getRun(selectedRunId.value)
+    run.value = latestRun
+    currentStepNo.value = latestRun.currentStepNo
     pageError.value = ''
   } catch (error) {
     run.value = null
@@ -126,6 +143,116 @@ async function refreshWorkspace(): Promise<void> {
     loadActiveDetail(true),
   ])
   schedulePolling()
+}
+
+/**
+ * 优先启动受认证 SSE。连接建立后停止轮询；连接失败期间保留五秒轮询，
+ * 并在后台按有上限的退避时间重连，避免代理短暂抖动导致页面失去实时更新。
+ */
+function startLiveUpdates(): void {
+  if (!autoRefresh.value || !run.value || isTerminal.value) {
+    return
+  }
+  if (streamController !== null || streamReconnectTimer !== null) {
+    return
+  }
+  connectRunStream()
+}
+
+/** 为当前路由 Run 建立一次流连接，回调始终校验路由，防止旧连接更新新 Run 页面。 */
+function connectRunStream(): void {
+  const runId = selectedRunId.value
+  if (!runId || !autoRefresh.value || isTerminal.value) {
+    return
+  }
+
+  const controller = new AbortController()
+  streamController = controller
+  void streamRunEvents(runId, {
+    signal: controller.signal,
+    lastEventId: lastStreamEventId,
+    onOpen: () => {
+      if (selectedRunId.value !== runId || controller.signal.aborted) {
+        return
+      }
+      streamConnected = true
+      streamFailureCount = 0
+      stopPolling()
+    },
+    onEvent: (message) => {
+      if (selectedRunId.value !== runId || !run.value) {
+        return
+      }
+      lastStreamEventId = message.id || lastStreamEventId
+      const event = message.data
+      if (event.runId !== runId) {
+        return
+      }
+
+      const stateChanged = run.value.status !== event.status
+        || run.value.updatedAt !== event.updatedAt
+        || currentStepNo.value !== event.currentStepNo
+      run.value = {
+        ...run.value,
+        status: event.status,
+        updatedAt: event.updatedAt,
+      }
+      currentStepNo.value = event.currentStepNo
+      pageError.value = ''
+      if (stateChanged) {
+        void loadActiveDetail(true)
+      }
+      if (event.terminal) {
+        stopLiveUpdates()
+      }
+    },
+  })
+    .then(() => {
+      if (!controller.signal.aborted && !isTerminal.value) {
+        handleStreamFailure()
+      }
+    })
+    .catch(async (error: unknown) => {
+      if (controller.signal.aborted) {
+        return
+      }
+      if (error instanceof ApiError
+        && (error.code === 'UNAUTHORIZED' || error.code === 'NOT_FOUND')) {
+        await handleApiError(error)
+        return
+      }
+      handleStreamFailure(error)
+    })
+    .finally(() => {
+      if (streamController === controller) {
+        streamController = null
+      }
+    })
+}
+
+/**
+ * SSE 失败不覆盖已有 Run 数据，也不直接显示错误告警；普通状态轮询会继续验证服务可用性。
+ * 429 容量限制使用更长的首次退避，其他网络故障从三秒开始逐步增加到三十秒。
+ */
+function handleStreamFailure(error?: unknown): void {
+  streamConnected = false
+  streamFailureCount = error instanceof ApiError && error.code === 'SSE_CAPACITY_EXCEEDED'
+    ? Math.max(streamFailureCount + 1, 4)
+    : streamFailureCount + 1
+  schedulePolling()
+  scheduleStreamReconnect()
+}
+
+/** 安排单个重连定时器，防止轮询完成、网络错误和组件 watch 同时创建重复连接。 */
+function scheduleStreamReconnect(): void {
+  if (!autoRefresh.value || !run.value || isTerminal.value || streamReconnectTimer !== null) {
+    return
+  }
+  const delay = Math.min(30_000, 3_000 * (2 ** Math.min(streamFailureCount - 1, 4)))
+  streamReconnectTimer = window.setTimeout(() => {
+    streamReconnectTimer = null
+    connectRunStream()
+  }, delay)
 }
 
 /** 根据当前标签加载相应的租户范围分页接口。 */
@@ -207,7 +334,7 @@ async function handleApiError(error: unknown): Promise<void> {
 /** 每五秒刷新当前 Run；定时器只在页面存活、开启自动刷新且 Run 未终态时存在。 */
 function schedulePolling(): void {
   stopPolling()
-  if (!autoRefresh.value || !run.value || isTerminal.value) {
+  if (!autoRefresh.value || !run.value || isTerminal.value || streamConnected) {
     return
   }
   pollingTimer = window.setTimeout(async () => {
@@ -223,9 +350,27 @@ function stopPolling(): void {
   }
 }
 
+/**
+ * 一次性释放 SSE、重连和轮询资源。AbortController 只存在于内存，
+ * 页面切换、退出登录或终态到达后不会继续携带旧 Token 发起请求。
+ */
+function stopLiveUpdates(): void {
+  streamConnected = false
+  if (streamController !== null) {
+    streamController.abort()
+    streamController = null
+  }
+  if (streamReconnectTimer !== null) {
+    window.clearTimeout(streamReconnectTimer)
+    streamReconnectTimer = null
+  }
+  stopPolling()
+}
+
 /** 清空一个 Run 的全部页面状态，绝不在新 Run 下短暂展示上一条记录。 */
 function resetWorkspace(): void {
   run.value = null
+  currentStepNo.value = null
   pageError.value = ''
   activeTab.value = 'steps'
   resetPage(steps)
@@ -341,6 +486,10 @@ function prettyJson(value: Record<string, unknown> | null): string {
         <div>
           <span class="summary-label">Agent</span>
           <strong>#{{ run.agentId }} / {{ run.agentVersion }}</strong>
+        </div>
+        <div>
+          <span class="summary-label">当前步骤</span>
+          <strong>{{ currentStepNo ?? '-' }}</strong>
         </div>
         <div>
           <span class="summary-label">更新时间</span>

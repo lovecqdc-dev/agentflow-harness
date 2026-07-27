@@ -36,6 +36,28 @@ public class RunDispatchOutboxRepository {
     }
 
     /**
+     * 恢复 Run 后重新激活原始投递事件。
+     *
+     * <p>每个 Run 的 RUN_QUEUED 事件具有唯一约束，因此这里复用已有事实行，而不是插入无法区分的
+     * 重复事件。Redis 仍可能收到重复消息，Runtime 会按数据库状态和步骤租约幂等收敛。</p>
+     */
+    public int reactivate(String tenantId, String runId) {
+        return jdbcTemplate.update(
+                """
+                UPDATE run_dispatch_outbox
+                SET status = 'PENDING',
+                    next_attempt_at = CURRENT_TIMESTAMP,
+                    locked_at = NULL,
+                    dispatched_at = NULL,
+                    last_error = NULL,
+                    updated_at = CURRENT_TIMESTAMP
+                WHERE tenant_id = ? AND run_id = ? AND event_type = ?
+                """,
+                tenantId, runId, RUN_QUEUED_EVENT
+        );
+    }
+
+    /**
      * 锁定一条到期事件，同时跳过已经被其他 API 实例锁定的记录，不进行阻塞等待。
      * 租约已过期的 PROCESSING 记录可以再次被领取，用于恢复进程崩溃前未完成的工作。
      */

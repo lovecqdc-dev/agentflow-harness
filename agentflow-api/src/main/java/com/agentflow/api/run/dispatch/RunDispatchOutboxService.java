@@ -37,6 +37,18 @@ public class RunDispatchOutboxService {
     }
 
     /**
+     * 在 Runtime 已提交 PAUSED → RUNNING 后重新发布该 Run。
+     *
+     * <p>该操作只恢复 PostgreSQL outbox，不直接访问 Redis；发布失败仍沿用原有重试租约。</p>
+     */
+    @Transactional
+    public void reactivate(String tenantId, String runId) {
+        if (repository.reactivate(tenantId, runId) != 1) {
+            throw new IllegalStateException("Run dispatch outbox event is missing.");
+        }
+    }
+
+    /**
      * 在独立事务中领取一条事件，确保访问 Redis 时不继续持有数据库锁。
      */
     @Transactional

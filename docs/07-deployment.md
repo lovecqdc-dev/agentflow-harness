@@ -119,6 +119,17 @@ TOOL_GATEWAY_MAX_TIMEOUT_SECONDS=60
 # Runtime
 RUNTIME_BASE_URL=http://agentflow-runtime:8000
 RUNTIME_INTERNAL_TOKEN=change_me_runtime_internal_token_at_least_32_chars
+RUNTIME_CONTROL_CONNECT_TIMEOUT_SECONDS=3
+RUNTIME_CONTROL_REQUEST_TIMEOUT_SECONDS=10
+
+# Run status SSE
+RUN_STATUS_SSE_ENABLED=true
+RUN_STATUS_SSE_POLL_INTERVAL_MS=1000
+RUN_STATUS_SSE_HEARTBEAT_INTERVAL_MS=15000
+RUN_STATUS_SSE_CONNECTION_TIMEOUT_MS=600000
+RUN_STATUS_SSE_MAX_CONNECTIONS=200
+RUN_STATUS_SSE_MAX_CONNECTIONS_PER_USER=5
+RUN_STATUS_SSE_CLIENT_RECONNECT_MS=3000
 
 # File
 MAX_UPLOAD_SIZE_MB=50
@@ -140,10 +151,18 @@ docker compose --project-name agentflow -f deploy/docker-compose.yml --env-file 
 长 Run 时原子刷新所有权；`RUNTIME_CONSUMER_CONCURRENCY` 限制单实例同时处理的消息数，
 `RUNTIME_CONSUMER_MAX_OPERATIONS_PER_MESSAGE` 防止异常链路无限占用一条消息。
 
-`RUNTIME_INTERNAL_TOKEN` 是 Runtime Run 内部接口的服务间令牌，部署时必须替换示例值且至少
-32 个字符。该令牌不用于 Redis 消费，不应出现在 Nginx 配置、命令行参数或日志中。
-已有部署的 `.env` 在重建 Runtime 前必须补充该变量，否则 Docker Compose 会拒绝生成配置。
+`RUNTIME_INTERNAL_TOKEN` 是 API 调用 Runtime Run 内部接口的服务间令牌，API 和 Runtime 必须
+注入同一个至少 32 个字符的值。该令牌不用于 Redis 消费，不应出现在 Nginx 配置、命令行参数或
+日志中。`RUNTIME_BASE_URL` 必须是固定内部 HTTP(S) 地址；客户端不跟随重定向。
+`RUNTIME_CONTROL_CONNECT_TIMEOUT_SECONDS` 和 `RUNTIME_CONTROL_REQUEST_TIMEOUT_SECONDS` 分别
+限制连接与完整控制请求等待时间。已有部署的 `.env` 在重建 API/Runtime 前必须补充内部令牌，
+否则 Docker Compose 会拒绝生成配置。
 不连接 PostgreSQL/Redis 的本地健康检查模式可以显式设置 `RUNTIME_CONSUMER_ENABLED=false`。
+
+`RUN_STATUS_SSE_ENABLED` 控制 API 状态流。默认每秒按唯一 `tenantId + runId` 查询一次 PostgreSQL，
+15 秒发送一次无业务数据的注释心跳，连接 10 分钟后由客户端重连。实例默认最多 200 条活动连接，
+同一租户用户最多 5 条；超过限制时前端使用五秒状态轮询。Nginx `proxy_read_timeout` 必须大于
+`RUN_STATUS_SSE_CONNECTION_TIMEOUT_MS`，并对事件端点关闭缓冲。
 
 启用 Runtime 消费者也会启用 Planner，因此 `LLM_PROVIDER` 当前必须为 `openai_compatible`，
 `LLM_BASE_URL` 必须是有效 HTTP(S) 地址，并且 `LLM_API_KEY` 不能为空。
@@ -155,9 +174,22 @@ Contract 的合计规模。
 `SYNTHESIS_MAX_CONTEXT_CHARS` 限制用户任务、Agent Prompt、Run 输入、Output Schema 和已校验工具
 证据的合计规模；`SYNTHESIS_RETRY_COUNT` 表示首次调用之外允许的重试次数。
 
-Runtime 当前不内置生产 Tool 适配器。适配器必须在进程启动时按精确 `tool_code` 注册，密钥和连接
-配置继续通过环境变量或后续 Secret 机制注入，不能写入 `tool_config` 的 Schema、代码或日志。没有
-注册适配器的 Tool 会留下失败证据并失败关闭，不会退回到任意 HTTP、SQL 或 Shell 调用。
+Runtime 当前内置首个生产 Tool 适配器 `policy_lookup`，但默认不注册。启用时必须配置：
+
+```dotenv
+POLICY_LOOKUP_ENABLED=true
+POLICY_LOOKUP_BASE_URL=https://policy-service.example.internal
+POLICY_LOOKUP_API_TOKEN=<至少 32 个字符的独立服务令牌>
+POLICY_LOOKUP_CONNECT_TIMEOUT_SECONDS=5
+POLICY_LOOKUP_MAX_RESPONSE_BYTES=262144
+POLICY_LOOKUP_ALLOW_INSECURE_HTTP=false
+```
+
+适配器只向基地址追加固定 `/v1/policies/lookup`，不跟随重定向；生产环境必须保持 HTTPS。HTTP
+开关只用于连接受控本地假上游，不应在生产部署启用。适配器必须在进程启动时按精确 `tool_code`
+注册，密钥和连接配置继续通过环境变量或后续 Secret 机制注入，不能写入 `tool_config` 的 Schema、
+代码或日志。没有注册适配器的 Tool 会留下失败证据并失败关闭，不会退回到任意 HTTP、SQL 或
+Shell 调用。
 
 只修改 `.env` 不会改变已经运行容器的环境变量或 Redis `--requirepass` 启动参数。变更
 `REDIS_PASSWORD` 后必须使用同一份 `.env` 重建 Redis、API 和 Runtime，数据卷会继续保留：
@@ -234,6 +266,19 @@ server {
         proxy_set_header X-Real-IP $remote_addr;
     }
 
+    # 必须放在通用 /api/ 代理之前，并保留完整请求路径。
+    location ~ ^/api/runs/[^/]+/events$ {
+        proxy_pass http://agentflow-api:8080;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_buffering off;
+        proxy_cache off;
+        proxy_read_timeout 660s;
+        add_header X-Accel-Buffering no;
+    }
+
     location /api/ {
         proxy_pass http://agentflow-api:8080/api/;
         proxy_set_header Host $host;
@@ -246,13 +291,6 @@ server {
         proxy_set_header X-Real-IP $remote_addr;
     }
 
-    location /sse/ {
-        proxy_pass http://agentflow-api:8080/sse/;
-        proxy_http_version 1.1;
-        proxy_set_header Connection "";
-        proxy_buffering off;
-        proxy_cache off;
-    }
 }
 ```
 

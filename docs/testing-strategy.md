@@ -41,6 +41,20 @@ Tool Gateway 测试必须覆盖 ACTIVE 发起账户、租户隔离、唯一启�
 键、调用租约、重试预算和 claim token。测试必须证明适配器晚于准备事务执行，并证明审核阻断和
 非法输入路径不会调用适配器。
 
+具体生产 Adapter 测试必须使用受控本地假上游，不能依赖真实外部凭据或公网稳定性。
+`policy_lookup` 至少覆盖固定路径、租户和认证请求头、窄输入归一化、严格输出解析、不跟随重定向、
+HTTP 状态可重试分类、网络失败、响应字节上限、HTTPS 默认值、显式注册开关和错误消息不泄露令牌。
+
+Run 控制测试必须覆盖 JWT、跨租户隐藏、固定 Runtime 路径、内部令牌、ACTIVE 操作人、合法状态边、
+重复请求幂等、恢复 outbox 重新激活、Runtime 不可达 503、`CANCELING → CANCELED`、未完成步骤和
+活动 Tool Call/审核/Trace 清理、claim/租约失效、AgentState 的 `canceledStepNos`，以及迟到结果
+不能覆盖终态且不会让 Redis 消息永久 Pending。
+
+Run SSE 测试必须覆盖 JWT、跨租户隐藏和失败审计、最小字段事件、初始快照、状态变化、终态发送后
+关闭、Last-Event-ID 去重、心跳、实例/用户容量和 429 降级语义。前端必须验证 Bearer Token 不进入
+URL、网络分块可增量解析、连接退出时取消、最长 30 秒重连退避和五秒轮询降级。部署检查必须确认
+Nginx 保留 `/api/runs/{runId}/events` 原路径、关闭代理缓冲，且读取超时大于 SSE 连接寿命。
+
 Executor 循环测试必须覆盖 READY 重选、多步骤持续推进、可重试失败退避、操作次数上限、等待审核
 后 ACK、有效调用租约不 ACK、依赖步骤推进、有界消息并发，以及处理期间 Redis Pending 所有权原子
 续租。数据库结构变化应在真实 PostgreSQL 中连续执行两次 `deploy/postgres/upgrade.sql`。

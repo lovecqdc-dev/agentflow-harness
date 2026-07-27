@@ -19,6 +19,7 @@ public record AgentRun(
         String userTask,
         String taskType,
         JsonNode input,
+        Integer currentStepNo,
         AgentRunStatus status,
         LocalDateTime createdAt,
         LocalDateTime updatedAt

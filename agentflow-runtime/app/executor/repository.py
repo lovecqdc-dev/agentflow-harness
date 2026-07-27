@@ -421,7 +421,7 @@ class PostgresExecutorRepository:
             INSERT INTO agent_state_snapshot
             (tenant_id, run_id, snapshot_id, snapshot_version, step_no,
              snapshot_type, state_json, created_at)
-            VALUES ($1, $2, $3, 1, $4, 'EXECUTION_STARTED', $5::jsonb, NOW())
+            VALUES ($1, $2, $3, 2, $4, 'EXECUTION_STARTED', $5::jsonb, NOW())
             ON CONFLICT (tenant_id, run_id, snapshot_id) DO NOTHING
             """,
             tenant_id,

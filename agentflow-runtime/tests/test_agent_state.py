@@ -13,7 +13,7 @@ def test_initial_agent_state_uses_stable_camel_case_contract():
     )
 
     assert state.model_dump(by_alias=True) == {
-        "schemaVersion": "1.0",
+        "schemaVersion": "1.1",
         "runStatus": "RUNNING",
         "currentStepNo": 1,
         "readyStepNos": [1, 2],
@@ -23,8 +23,23 @@ def test_initial_agent_state_uses_stable_camel_case_contract():
         "retryableStepNos": [],
         "completedStepNos": [],
         "failedStepNos": [],
+        "canceledStepNos": [],
         "outputs": {},
     }
+
+
+def test_canceled_agent_state_keeps_canceled_steps_visible():
+    """取消终态必须显式保存被取消步骤，不能让它们从调度快照中消失。"""
+    state = AgentState(
+        runStatus="CANCELED",
+        currentStepNo=None,
+        readyStepNos=[],
+        pendingStepNos=[],
+        completedStepNos=[1],
+        canceledStepNos=[2, 3],
+    )
+
+    assert state.model_dump(by_alias=True)["canceledStepNos"] == [2, 3]
 
 
 def test_agent_state_rejects_unknown_fields_and_invalid_current_step():

@@ -35,3 +35,18 @@ agentflow:
     retry-delay-seconds: ${RUN_DISPATCH_RETRY_DELAY_SECONDS:10}
     claim-timeout-seconds: ${RUN_DISPATCH_CLAIM_TIMEOUT_SECONDS:60}
     stream-prefix: ${RUN_DISPATCH_STREAM_PREFIX:agentflow:tenant}
+  runtime:
+    # 控制请求只访问固定 Runtime 地址，服务令牌与普通用户 JWT 分离。
+    base-url: ${RUNTIME_BASE_URL:http://localhost:8000}
+    internal-token: ${RUNTIME_INTERNAL_TOKEN:}
+    connect-timeout-seconds: ${RUNTIME_CONTROL_CONNECT_TIMEOUT_SECONDS:3}
+    request-timeout-seconds: ${RUNTIME_CONTROL_REQUEST_TIMEOUT_SECONDS:10}
+  sse:
+    # 状态流只读取 PostgreSQL 最小状态投影；容量上限防止长连接耗尽 Servlet 资源。
+    enabled: ${RUN_STATUS_SSE_ENABLED:true}
+    poll-interval-ms: ${RUN_STATUS_SSE_POLL_INTERVAL_MS:1000}
+    heartbeat-interval-ms: ${RUN_STATUS_SSE_HEARTBEAT_INTERVAL_MS:15000}
+    connection-timeout-ms: ${RUN_STATUS_SSE_CONNECTION_TIMEOUT_MS:600000}
+    max-connections: ${RUN_STATUS_SSE_MAX_CONNECTIONS:200}
+    max-connections-per-user: ${RUN_STATUS_SSE_MAX_CONNECTIONS_PER_USER:5}
+    client-reconnect-ms: ${RUN_STATUS_SSE_CLIENT_RECONNECT_MS:3000}

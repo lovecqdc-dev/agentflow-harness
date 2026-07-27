@@ -68,6 +68,34 @@ public class GlobalExceptionHandler {
     }
 
     /**
+     * Runtime 不可达或返回不可信响应时使用 503，调用方可以安全重试同一个幂等控制请求。
+     */
+    @ExceptionHandler(RuntimeControlUnavailableException.class)
+    @ResponseStatus(HttpStatus.SERVICE_UNAVAILABLE)
+    public ApiResponse<Void> handleRuntimeUnavailable(RuntimeControlUnavailableException ex) {
+        return ApiResponse.error("RUNTIME_UNAVAILABLE", ex.getMessage());
+    }
+
+    /**
+     * SSE 实例总容量或单用户容量耗尽时返回 429，客户端应立即使用普通状态轮询，
+     * 而不是把容量限制误判成服务故障并快速重连。
+     */
+    @ExceptionHandler(RunStatusStreamCapacityException.class)
+    @ResponseStatus(HttpStatus.TOO_MANY_REQUESTS)
+    public ApiResponse<Void> handleRunStatusStreamCapacity(RunStatusStreamCapacityException ex) {
+        return ApiResponse.error("SSE_CAPACITY_EXCEEDED", ex.getMessage());
+    }
+
+    /**
+     * 部署环境关闭状态流或初始连接无法建立时返回 503，普通 JSON 状态接口仍然可用。
+     */
+    @ExceptionHandler(RunStatusStreamUnavailableException.class)
+    @ResponseStatus(HttpStatus.SERVICE_UNAVAILABLE)
+    public ApiResponse<Void> handleRunStatusStreamUnavailable(RunStatusStreamUnavailableException ex) {
+        return ApiResponse.error("SSE_UNAVAILABLE", ex.getMessage());
+    }
+
+    /**
      * 将未预期的服务端异常收敛到固定响应，避免 JDBC SQL、连接信息或持久化数据进入客户端。
      *
      * <p>日志只记录异常类型，不记录异常消息和堆栈。具体诊断应通过内部指标、受控 Trace

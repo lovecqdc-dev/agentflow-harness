@@ -349,11 +349,20 @@ AgentState 快照是不可变事实记录。`snapshot_id` 在一个 Run 内具�
 使用 `{runId}:EXECUTION_STARTED`，Tool 步骤使用
 `{runId}:STEP:{stepNo}:ATTEMPT:{attemptNo}:{outcome}`，配合唯一约束防止重复消息产生重复状态；
 历史记录由升级脚本补为 `legacy:{id}`。`snapshot_version` 是状态 JSON 契约版本，不是数据库行版本。
+历史 `schemaVersion=1.0/snapshot_version=1` 保持不变；新增 `canceledStepNos` 后，新快照使用
+`schemaVersion=1.1/snapshot_version=2`，读取方必须按行版本兼容旧快照。
 
 快照保存 Run 状态和 READY、RUNNING、PENDING、WAITING_REVIEW、FAILED_RETRYABLE、SUCCEEDED、
-FAILED_TERMINAL 步骤编号。输出索引只保存 `toolCallId` 和状态，不复制用户任务、Prompt、工具参数、
-原始输出或凭据。Tool Gateway 在适配器前保存 `STEP_STARTED`，完成后保存结果快照；等待审核和治理
-拒绝也在同一状态事务中保存快照、Trace 和 Audit。
+FAILED_TERMINAL、CANCELED 步骤编号；`canceledStepNos` 防止取消后的步骤从状态证据中消失。输出
+索引只保存 `toolCallId` 和状态，不复制用户任务、Prompt、工具参数、原始输出或凭据。Tool Gateway
+在适配器前保存 `STEP_STARTED`，完成后保存结果快照；等待审核、治理拒绝、恢复和取消也在各自
+状态事务中保存快照、Trace 和 Audit。
+
+Run 取消不新增数据库表。Runtime 先锁活动 `tool_call_log`，再锁 `agent_run` 和步骤，以保持与
+Tool 完成事务一致的锁顺序；未完成步骤改为 `CANCELED`，活动 Tool Call 改为
+`FAILED_TERMINAL/RUN_CANCELED` 并清除 claim 和租约，待审核记录改为 `CANCELED`。Run 最终保存
+`failure_type=canceled`、`failure_reason=RUN_CANCELED` 和 `completed_at`。已经成功或已经终态失败
+的步骤和调用保留原始历史事实。
 
 ## 12. trace_span
 

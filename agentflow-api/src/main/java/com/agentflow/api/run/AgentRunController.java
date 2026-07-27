@@ -8,21 +8,26 @@ import com.agentflow.api.run.dto.CreateAgentRunRequest;
 import com.agentflow.api.run.dto.RunDetailPageResponse;
 import com.agentflow.api.run.dto.ToolCallResponse;
 import com.agentflow.api.run.dto.TraceSpanResponse;
+import com.agentflow.api.run.stream.RunStatusStreamService;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 /**
- * 提供异步 Run 提交和租户范围内的状态查询接口。控制接口和事件流接口仍属于后续任务，
- * 因此创建 Run 不代表 Planner 或 Executor 已经在当前 HTTP 请求中执行。
+ * 提供异步 Run 提交、租户范围状态查询和短控制请求。恢复与取消只提交状态控制，
+ * 不在当前 HTTP 请求中执行 Planner、Executor 或 Tool。
  */
 @RestController
 @Validated
@@ -30,13 +35,16 @@ import org.springframework.web.bind.annotation.RestController;
 public class AgentRunController {
     private final AgentRunService agentRunService;
     private final AgentRunDetailService agentRunDetailService;
+    private final RunStatusStreamService runStatusStreamService;
 
     /** 注入 Run 创建/状态服务和独立的执行明细只读服务。 */
     public AgentRunController(
             AgentRunService agentRunService,
-            AgentRunDetailService agentRunDetailService) {
+            AgentRunDetailService agentRunDetailService,
+            RunStatusStreamService runStatusStreamService) {
         this.agentRunService = agentRunService;
         this.agentRunDetailService = agentRunDetailService;
+        this.runStatusStreamService = runStatusStreamService;
     }
 
     /** 接收当前租户的 Run 请求，并在 QUEUED 状态持久化后返回，不等待实际执行完成。 */
@@ -51,6 +59,35 @@ public class AgentRunController {
     @GetMapping("/{runId}")
     public ApiResponse<AgentRunResponse> get(@PathVariable("runId") String runId) {
         return ApiResponse.success(agentRunService.get(runId));
+    }
+
+    /**
+     * 建立当前租户 Run 的状态事件流。
+     *
+     * <p>JWT 继续通过 Authorization 请求头传递，Token 不允许进入查询参数。
+     * 重连时浏览器可以携带 Last-Event-ID；服务端返回最新数据库快照，而不维护事件历史副本。</p>
+     */
+    @GetMapping("/{runId}/events")
+    public ResponseEntity<SseEmitter> events(
+            @PathVariable("runId") String runId,
+            @RequestHeader(name = "Last-Event-ID", required = false) String lastEventId) {
+        SseEmitter emitter = runStatusStreamService.subscribe(runId, lastEventId);
+        return ResponseEntity.ok()
+                .contentType(MediaType.TEXT_EVENT_STREAM)
+                .header("Cache-Control", "no-cache, no-transform")
+                .body(emitter);
+    }
+
+    /** 恢复当前租户 PAUSED Run，并通过可靠 outbox 重新触发异步消费。 */
+    @PostMapping("/{runId}/resume")
+    public ApiResponse<AgentRunResponse> resume(@PathVariable("runId") String runId) {
+        return ApiResponse.success(agentRunService.resume(runId));
+    }
+
+    /** 取消当前租户仍允许取消的 Run，并返回 Runtime 已提交的 CANCELED 事实。 */
+    @PostMapping("/{runId}/cancel")
+    public ApiResponse<AgentRunResponse> cancel(@PathVariable("runId") String runId) {
+        return ApiResponse.success(agentRunService.cancel(runId));
     }
 
     /** 分页返回步骤调度元数据，不回显步骤 input_json。 */

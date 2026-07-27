@@ -12,6 +12,7 @@ public record AgentRunResponse(
         long agentId,
         String agentVersion,
         String status,
+        Integer currentStepNo,
         LocalDateTime createdAt,
         LocalDateTime updatedAt
 ) {
@@ -22,6 +23,7 @@ public record AgentRunResponse(
                 run.agentId(),
                 run.agentVersion(),
                 run.status().name(),
+                run.currentStepNo(),
                 run.createdAt(),
                 run.updatedAt()
         );

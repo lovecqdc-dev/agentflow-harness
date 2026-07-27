@@ -164,6 +164,7 @@ class AgentRunApiIntegrationTests {
         assertThat(status.getResponse().getStatus()).isEqualTo(HttpStatus.OK.value());
         assertThat(statusBody.path("data").path("runId").asText()).isEqualTo(defaultRunId);
         assertThat(statusBody.path("data").path("status").asText()).isEqualTo("QUEUED");
+        assertThat(statusBody.path("data").path("currentStepNo").isNull()).isTrue();
         assertThat(statusBody.path("data").path("userTask").isMissingNode()).isTrue();
         assertThat(statusBody.path("data").path("input").isMissingNode()).isTrue();
 

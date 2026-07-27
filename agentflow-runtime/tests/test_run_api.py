@@ -2,7 +2,12 @@ from fastapi.testclient import TestClient
 
 from app.config import Settings
 from app.main import create_app
-from app.run.models import RunStartDecision, RunStartResult
+from app.run.models import (
+    RunControlDecision,
+    RunControlResult,
+    RunStartDecision,
+    RunStartResult,
+)
 
 INTERNAL_TOKEN = "runtime-internal-test-token-at-least-32-characters"
 
@@ -19,17 +24,55 @@ class FakeRunStartService:
         return self.result
 
 
-def _client(result: RunStartResult) -> tuple[TestClient, FakeRunStartService]:
+class FakeRunControlService:
+    """记录恢复和取消调用，并返回测试指定的稳定控制决策。"""
+
+    def __init__(self, result: RunControlResult):
+        self.result = result
+        self.calls: list[tuple[str, str, str, str, str]] = []
+
+    async def resume(
+        self,
+        tenant_id: str,
+        run_id: str,
+        requested_by: str,
+        source: str,
+    ) -> RunControlResult:
+        self.calls.append(("resume", tenant_id, run_id, requested_by, source))
+        return self.result
+
+    async def cancel(
+        self,
+        tenant_id: str,
+        run_id: str,
+        requested_by: str,
+        source: str,
+    ) -> RunControlResult:
+        self.calls.append(("cancel", tenant_id, run_id, requested_by, source))
+        return self.result
+
+
+def _client(
+    result: RunStartResult,
+    control_result: RunControlResult | None = None,
+) -> tuple[TestClient, FakeRunStartService, FakeRunControlService]:
     settings = Settings(runtime_internal_token=INTERNAL_TOKEN, runtime_consumer_enabled=False)
     app = create_app(settings)
     service = FakeRunStartService(result)
+    control_service = FakeRunControlService(
+        control_result
+        or RunControlResult(RunControlDecision.RESUMED, "RUNNING")
+    )
     app.state.run_start_service = service
-    return TestClient(app), service
+    app.state.run_control_service = control_service
+    return TestClient(app), service, control_service
 
 
 def test_internal_start_requires_token_and_matching_run_id():
     """无服务令牌或路径与请求体 runId 不一致时，启动服务不能接触持久化层。"""
-    client, service = _client(RunStartResult(RunStartDecision.STARTED, "PLANNING"))
+    client, service, _ = _client(
+        RunStartResult(RunStartDecision.STARTED, "PLANNING")
+    )
     body = {"tenantId": "default", "runId": "run_api_test"}
 
     unauthorized = client.post("/runs/run_api_test/start", json=body)
@@ -46,7 +89,7 @@ def test_internal_start_requires_token_and_matching_run_id():
 
 def test_internal_start_returns_camel_case_id_and_is_idempotent():
     """已被其他消费者领取的 Run 仍返回接受结果，方便调用方安全重试。"""
-    client, service = _client(
+    client, service, _ = _client(
         RunStartResult(RunStartDecision.ALREADY_ACCEPTED, "PLANNING")
     )
 
@@ -62,10 +105,78 @@ def test_internal_start_returns_camel_case_id_and_is_idempotent():
     assert service.calls == [("default", "run_api_test", "INTERNAL_HTTP")]
 
 
-def test_unimplemented_controls_do_not_return_false_acceptance():
-    """resume/cancel 在真正实现状态语义前必须返回 501，而不是伪造 ACCEPTED。"""
-    client, _ = _client(RunStartResult(RunStartDecision.STARTED, "PLANNING"))
+def test_internal_controls_require_body_identity_and_return_persisted_status():
+    """控制请求必须携带操作人，成功响应返回 Runtime 已提交的实际状态。"""
+    client, _, control_service = _client(
+        RunStartResult(RunStartDecision.STARTED, "PLANNING")
+    )
     headers = {"X-AgentFlow-Internal-Token": INTERNAL_TOKEN}
+    body = {
+        "tenantId": "default",
+        "runId": "run_api_test",
+        "requestedBy": "u001",
+    }
 
-    assert client.post("/runs/run_api_test/resume", headers=headers).status_code == 501
-    assert client.post("/runs/run_api_test/cancel", headers=headers).status_code == 501
+    unauthorized = client.post("/runs/run_api_test/resume", json=body)
+    mismatch = client.post(
+        "/runs/run_other/resume",
+        headers=headers,
+        json=body,
+    )
+    resumed = client.post(
+        "/runs/run_api_test/resume",
+        headers=headers,
+        json=body,
+    )
+
+    assert unauthorized.status_code == 401
+    assert mismatch.status_code == 400
+    assert resumed.status_code == 200
+    assert resumed.json()["status"] == "RUNNING"
+    assert control_service.calls == [
+        ("resume", "default", "run_api_test", "u001", "INTERNAL_HTTP")
+    ]
+
+
+def test_internal_cancel_is_idempotent_and_control_errors_are_stable():
+    """重复取消返回 CANCELED，非法状态和失活操作人映射为稳定 HTTP 状态。"""
+    start_result = RunStartResult(RunStartDecision.STARTED, "PLANNING")
+    headers = {"X-AgentFlow-Internal-Token": INTERNAL_TOKEN}
+    body = {
+        "tenantId": "default",
+        "runId": "run_api_test",
+        "requestedBy": "u001",
+    }
+    canceled_client, _, _ = _client(
+        start_result,
+        RunControlResult(RunControlDecision.ALREADY_APPLIED, "CANCELED"),
+    )
+    invalid_client, _, _ = _client(
+        start_result,
+        RunControlResult(RunControlDecision.INVALID_STATE, "SUCCEEDED"),
+    )
+    inactive_client, _, _ = _client(
+        start_result,
+        RunControlResult(RunControlDecision.REQUESTER_INACTIVE, "RUNNING"),
+    )
+
+    canceled = canceled_client.post(
+        "/runs/run_api_test/cancel",
+        headers=headers,
+        json=body,
+    )
+    invalid = invalid_client.post(
+        "/runs/run_api_test/cancel",
+        headers=headers,
+        json=body,
+    )
+    inactive = inactive_client.post(
+        "/runs/run_api_test/cancel",
+        headers=headers,
+        json=body,
+    )
+
+    assert canceled.status_code == 200
+    assert canceled.json()["status"] == "CANCELED"
+    assert invalid.status_code == 409
+    assert inactive.status_code == 403

@@ -27,6 +27,21 @@ class RuntimeRunRequest(BaseModel):
     )
 
 
+class RuntimeRunControlRequest(RuntimeRunRequest):
+    """
+    控制请求额外携带已认证操作人。
+
+    Runtime 不解析普通用户 JWT，但会重新确认该用户仍是当前租户的 ACTIVE 账户，并将其写入审计。
+    """
+
+    requested_by: str = Field(
+        alias="requestedBy",
+        min_length=1,
+        max_length=64,
+        pattern=r"^[A-Za-z0-9_.@-]+$",
+    )
+
+
 class RunDispatchMessage(BaseModel):
     """
     Redis Stream 中允许出现的最小消息。

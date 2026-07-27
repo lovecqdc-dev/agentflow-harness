@@ -50,9 +50,9 @@ stateDiagram-v2
 
 1. `SUCCEEDED`、`FAILED`、`CANCELED`、`TIMEOUT` 为终态；
 2. 终态任务不允许继续执行；
-3. `PAUSED` 可以恢复；
+3. `PAUSED` 可以通过普通恢复接口回到 `RUNNING`，恢复后必须重新投递异步执行消息；
 4. `WAITING_REVIEW` 只能由审核员处理；
-5. `CANCELING` 不允许新增工具调用；
+5. `CANCELING` 不允许新增工具调用，并必须使未完成步骤及活动调用租约失效；
 6. `TIMEOUT` 必须记录最后一个执行步骤；
 7. `PARTIAL_SUCCEEDED` 必须记录成功步骤和失败步骤；
 8. 状态变更必须写入 Trace 和 Audit。
@@ -70,7 +70,8 @@ SYNTHESIS 使用相同 Step 状态，但不进入 Tool Gateway：准备事务以
 `READY/FAILED_RETRYABLE → RUNNING`；模型在事务外返回严格 JSON 对象；后端 Output Schema 校验
 通过后，完成事务同时推进步骤和 Run 到 `SUCCEEDED`。临时供应商故障进入 `FAILED_RETRYABLE`，
 超出预算或契约失败进入 `FAILED_TERMINAL/FAILED`。每次 Tool 和 Synthesis 状态变更同步写入
-AgentState、Trace 和 Audit。审核恢复仍未实现。
+AgentState、Trace 和 Audit。普通 `PAUSED → RUNNING` 恢复及 Run 取消已经实现；审核通过/驳回
+仍未实现，`WAITING_REVIEW` 不能由普通恢复接口绕过。
 
 ## 4. Agent Step 状态
 
@@ -102,8 +103,11 @@ stateDiagram-v2
     FAILED_RETRYABLE --> FAILED_TERMINAL: 超过重试次数
     RUNNING --> FAILED_TERMINAL: 不可恢复错误
     PENDING --> SKIPPED: 条件不满足
+    PENDING --> CANCELED: 任务取消
     READY --> CANCELED: 任务取消
     RUNNING --> CANCELED: 任务取消
+    WAITING_REVIEW --> CANCELED: 任务取消
+    FAILED_RETRYABLE --> CANCELED: 任务取消
 ```
 
 ## 6. Tool Call 状态
@@ -127,7 +131,9 @@ stateDiagram-v2
 保存 `REVIEW_REQUIRED`，允许执行则在适配器前保存 `EXECUTING`，完成后更新为
 `SUCCEEDED`、`FAILED_RETRYABLE` 或 `FAILED_TERMINAL`。`CREATED`、`ARG_VALIDATING` 和
 `OUTPUT_VALIDATING` 是逻辑阶段，不额外创建可被并发观察的短暂数据库行。调用租约过期后，只有
-幂等工具可以使用同一个 idempotency key 恢复。
+幂等工具可以使用同一个 idempotency key 恢复。Run 取消时，尚处于 `EXECUTING` 或
+`REVIEW_REQUIRED` 的调用保存为 `FAILED_TERMINAL` 和稳定原因 `RUN_CANCELED`，并清除 claim
+和租约；该记录表示 AgentFlow 不再接受结果，不代表第三方远端动作一定已经物理终止。
 
 ## 7. Tool Call 状态流转图
 

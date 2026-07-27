@@ -13,7 +13,7 @@ class AgentState(BaseModel):
 
     model_config = ConfigDict(populate_by_name=True, extra="forbid")
 
-    schema_version: Literal["1.0"] = Field(default="1.0", alias="schemaVersion")
+    schema_version: Literal["1.1"] = Field(default="1.1", alias="schemaVersion")
     run_status: Literal[
         "RUNNING",
         "WAITING_REVIEW",
@@ -42,6 +42,9 @@ class AgentState(BaseModel):
     failed_step_nos: list[int] = Field(
         default_factory=list, alias="failedStepNos"
     )
+    canceled_step_nos: list[int] = Field(
+        default_factory=list, alias="canceledStepNos"
+    )
     outputs: dict[str, object] = Field(default_factory=dict)
 
     @model_validator(mode="after")
@@ -55,6 +58,7 @@ class AgentState(BaseModel):
             self.retryable_step_nos,
             self.completed_step_nos,
             self.failed_step_nos,
+            self.canceled_step_nos,
         )
         if any(
             any(step_no < 1 for step_no in group)
