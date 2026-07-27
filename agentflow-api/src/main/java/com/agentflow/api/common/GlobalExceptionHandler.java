@@ -1,5 +1,8 @@
 package com.agentflow.api.common;
 
+import jakarta.validation.ConstraintViolationException;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
@@ -8,13 +11,24 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 
 @RestControllerAdvice
 public class GlobalExceptionHandler {
+    private static final Logger LOGGER = LoggerFactory.getLogger(GlobalExceptionHandler.class);
+
     /**
      * 将请求参数校验异常转换为平台统一响应格式。
      */
     @ExceptionHandler(MethodArgumentNotValidException.class)
     @ResponseStatus(HttpStatus.BAD_REQUEST)
     public ApiResponse<Void> handleValidation(MethodArgumentNotValidException ex) {
-        return ApiResponse.error("VALIDATION_ERROR", ex.getMessage());
+        return ApiResponse.error("VALIDATION_ERROR", "Request validation failed.");
+    }
+
+    /**
+     * 处理 Controller 方法参数上的 @Min、@Max 等约束，避免分页参数错误落入 500 响应。
+     */
+    @ExceptionHandler(ConstraintViolationException.class)
+    @ResponseStatus(HttpStatus.BAD_REQUEST)
+    public ApiResponse<Void> handleConstraintViolation(ConstraintViolationException ex) {
+        return ApiResponse.error("VALIDATION_ERROR", "Request validation failed.");
     }
 
     /**
@@ -54,11 +68,15 @@ public class GlobalExceptionHandler {
     }
 
     /**
-     * 将未预期的服务端异常收敛到统一响应格式中。
+     * 将未预期的服务端异常收敛到固定响应，避免 JDBC SQL、连接信息或持久化数据进入客户端。
+     *
+     * <p>日志只记录异常类型，不记录异常消息和堆栈。具体诊断应通过内部指标、受控 Trace
+     * 或脱敏后的专用日志完成，不能以牺牲密钥和业务数据边界为代价。</p>
      */
     @ExceptionHandler(Exception.class)
     @ResponseStatus(HttpStatus.INTERNAL_SERVER_ERROR)
     public ApiResponse<Void> handleException(Exception ex) {
-        return ApiResponse.error("INTERNAL_ERROR", ex.getMessage());
+        LOGGER.error("未处理的服务端异常，exceptionType={}", ex.getClass().getSimpleName());
+        return ApiResponse.error("INTERNAL_ERROR", "An internal error occurred.");
     }
 }

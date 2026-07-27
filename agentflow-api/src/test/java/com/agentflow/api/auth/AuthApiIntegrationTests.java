@@ -57,6 +57,21 @@ class AuthApiIntegrationTests {
         assertThat(body.path("data").isNull()).isTrue();
     }
 
+    /**
+     * 请求体验证异常可能携带完整 DTO 描述，因此错误响应必须使用固定消息，不能回显同一请求中的密码。
+     */
+    @Test
+    void loginValidationDoesNotEchoPassword() throws Exception {
+        String passwordMarker = "validation-password-must-not-be-returned";
+        MvcResult response = login("", passwordMarker);
+        JsonNode body = body(response);
+
+        assertThat(response.getResponse().getStatus()).isEqualTo(HttpStatus.BAD_REQUEST.value());
+        assertThat(body.path("code").asText()).isEqualTo("VALIDATION_ERROR");
+        assertThat(body.path("message").asText()).isEqualTo("Request validation failed.");
+        assertThat(response.getResponse().getContentAsString()).doesNotContain(passwordMarker);
+    }
+
     @Test
     void meRejectsMissingTokenWithUnifiedUnauthorizedResponse() throws Exception {
         MvcResult response = mockMvc.perform(get("/api/auth/me"))
