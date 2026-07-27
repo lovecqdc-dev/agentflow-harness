@@ -1,33 +1,166 @@
+import asyncio
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
-from fastapi import FastAPI
-from app.schemas import RuntimeRunResponse
 
-app = FastAPI(title="AgentFlow Runtime", version="0.1.0")
+import asyncpg
+import httpx
+from fastapi import FastAPI, Request
+from redis.asyncio import Redis
+
+from app.config import Settings, settings
+from app.executor.repository import PostgresExecutorRepository
+from app.executor.service import ExecutorService
+from app.planner.client import OpenAICompatiblePlannerClient
+from app.planner.repository import PostgresPlannerRepository
+from app.planner.service import PlannerService
+from app.run.api import router as run_router
+from app.run.consumer import RedisRunConsumer
+from app.run.repository import PostgresRunStartRepository
+from app.run.service import RunStartService
+from app.synthesis.client import OpenAICompatibleSynthesisClient
+from app.synthesis.policy import SynthesisOutputPolicy
+from app.synthesis.repository import PostgresSynthesisRepository
+from app.synthesis.service import SynthesisService
+from app.tools.gateway import GovernedToolGateway
+from app.tools.policy import ToolGatewayPolicy
+from app.tools.registry import ToolAdapterRegistry
+from app.tools.repository import PostgresToolGatewayRepository
 
 
-@app.get("/health")
-async def health() -> dict:
-    return {
-        "service": "agentflow-runtime",
-        "status": "UP",
-        "time": datetime.now(timezone.utc).isoformat(),
-    }
+def create_app(app_settings: Settings | None = None) -> FastAPI:
+    """
+    创建 Runtime 应用。
 
+    工厂函数使测试可以关闭真实基础设施，同时生产环境仍通过同一个生命周期创建连接池和消费者。
+    """
+    runtime_settings = app_settings or settings
 
-@app.post("/runtime/runs/{run_id}/start", response_model=RuntimeRunResponse)
-async def start_run(run_id: str) -> RuntimeRunResponse:
-    return RuntimeRunResponse(
-        run_id=run_id,
-        status="ACCEPTED",
-        message="Runtime start endpoint is initialized. Planner and Executor are not implemented yet.",
+    @asynccontextmanager
+    async def lifespan(runtime_app: FastAPI):
+        """按应用生命周期创建并关闭数据库、Redis、HTTP 客户端和后台 Run 消费任务。"""
+        runtime_app.state.consumer_status = "DISABLED"
+        if not runtime_settings.runtime_consumer_enabled:
+            yield
+            return
+
+        runtime_settings.validate_runtime()
+        pool = None
+        redis = None
+        http_client = None
+        consumer = None
+        consumer_task = None
+
+        try:
+            pool = await asyncpg.create_pool(
+                host=runtime_settings.db_host,
+                port=runtime_settings.db_port,
+                database=runtime_settings.db_name,
+                user=runtime_settings.db_user,
+                password=runtime_settings.db_password.get_secret_value(),
+                min_size=runtime_settings.db_pool_min_size,
+                max_size=runtime_settings.db_pool_max_size,
+            )
+            redis = Redis(
+                host=runtime_settings.redis_host,
+                port=runtime_settings.redis_port,
+                password=runtime_settings.redis_password.get_secret_value(),
+                decode_responses=True,
+                health_check_interval=30,
+                socket_connect_timeout=5,
+            )
+            await redis.ping()
+
+            start_service = RunStartService(PostgresRunStartRepository(pool))
+            http_client = httpx.AsyncClient(
+                timeout=httpx.Timeout(runtime_settings.planner_request_timeout_seconds)
+            )
+            planner_service = PlannerService(
+                PostgresPlannerRepository(pool),
+                OpenAICompatiblePlannerClient(http_client, runtime_settings),
+                runtime_settings,
+            )
+            tool_policy = ToolGatewayPolicy(
+                runtime_settings.tool_gateway_max_timeout_seconds
+            )
+            tool_registry = ToolAdapterRegistry()
+            tool_gateway = GovernedToolGateway(
+                PostgresToolGatewayRepository(pool, tool_policy),
+                tool_policy,
+                tool_registry,
+            )
+            synthesis_service = SynthesisService(
+                PostgresSynthesisRepository(
+                    pool,
+                    max_attempts=runtime_settings.synthesis_retry_count + 1,
+                    lease_seconds=(
+                        int(runtime_settings.synthesis_request_timeout_seconds) + 10
+                    ),
+                ),
+                OpenAICompatibleSynthesisClient(http_client, runtime_settings),
+                SynthesisOutputPolicy(),
+                runtime_settings,
+            )
+            executor_service = ExecutorService(
+                PostgresExecutorRepository(pool),
+                tool_gateway,
+                synthesis_service,
+            )
+            consumer = RedisRunConsumer(
+                redis,
+                start_service,
+                planner_service,
+                executor_service,
+                runtime_settings,
+            )
+            runtime_app.state.run_start_service = start_service
+            runtime_app.state.planner_service = planner_service
+            runtime_app.state.tool_gateway = tool_gateway
+            runtime_app.state.tool_adapter_registry = tool_registry
+            runtime_app.state.synthesis_service = synthesis_service
+            runtime_app.state.executor_service = executor_service
+            runtime_app.state.run_consumer = consumer
+            runtime_app.state.consumer_status = "RUNNING"
+            consumer_task = asyncio.create_task(consumer.run(), name="run-dispatch-consumer")
+            yield
+        finally:
+            runtime_app.state.consumer_status = "STOPPING"
+            if consumer is not None:
+                await consumer.stop()
+            if consumer_task is not None:
+                consumer_task.cancel()
+                await asyncio.gather(consumer_task, return_exceptions=True)
+            if redis is not None:
+                await redis.aclose()
+            if http_client is not None:
+                await http_client.aclose()
+            if pool is not None:
+                await pool.close()
+            runtime_app.state.consumer_status = "STOPPED"
+
+    runtime_app = FastAPI(title="AgentFlow Runtime", version="0.1.0", lifespan=lifespan)
+    runtime_app.state.settings = runtime_settings
+    runtime_app.state.run_start_service = None
+    runtime_app.state.planner_service = None
+    runtime_app.state.tool_gateway = None
+    runtime_app.state.tool_adapter_registry = None
+    runtime_app.state.synthesis_service = None
+    runtime_app.state.executor_service = None
+    runtime_app.state.consumer_status = (
+        "INITIALIZING" if runtime_settings.runtime_consumer_enabled else "DISABLED"
     )
+    runtime_app.include_router(run_router)
+
+    @runtime_app.get("/health")
+    async def health(request: Request) -> dict:
+        """返回进程和消费者状态，不暴露数据库、Redis 或密钥配置。"""
+        return {
+            "service": "agentflow-runtime",
+            "status": "UP",
+            "consumerStatus": request.app.state.consumer_status,
+            "time": datetime.now(timezone.utc).isoformat(),
+        }
+
+    return runtime_app
 
 
-@app.post("/runtime/runs/{run_id}/resume", response_model=RuntimeRunResponse)
-async def resume_run(run_id: str) -> RuntimeRunResponse:
-    return RuntimeRunResponse(run_id=run_id, status="ACCEPTED", message="Runtime resume endpoint is initialized.")
-
-
-@app.post("/runtime/runs/{run_id}/cancel", response_model=RuntimeRunResponse)
-async def cancel_run(run_id: str) -> RuntimeRunResponse:
-    return RuntimeRunResponse(run_id=run_id, status="ACCEPTED", message="Runtime cancel endpoint is initialized.")
+app = create_app()

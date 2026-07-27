@@ -157,18 +157,29 @@ CREATE TABLE IF NOT EXISTS agent_step (
     tenant_id VARCHAR(64) NOT NULL,
     run_id VARCHAR(128) NOT NULL,
     step_no INT NOT NULL,
+    step_type VARCHAR(32) NOT NULL,
     step_name VARCHAR(255) NOT NULL,
     tool_code VARCHAR(128),
+    input_json JSONB NOT NULL DEFAULT '{}'::jsonb,
     input_source TEXT,
-    expected_output VARCHAR(255),
+    expected_output TEXT,
+    depends_on JSONB NOT NULL DEFAULT '[]'::jsonb,
     required BOOLEAN DEFAULT TRUE,
     status VARCHAR(32) NOT NULL,
     retry_count INT DEFAULT 0,
+    claim_token VARCHAR(64),
+    lease_expires_at TIMESTAMP,
     started_at TIMESTAMP,
     completed_at TIMESTAMP,
     error_message TEXT,
+    created_at TIMESTAMP DEFAULT NOW(),
+    updated_at TIMESTAMP DEFAULT NOW(),
     UNIQUE (run_id, step_no)
 );
+
+-- Planner 和后续 Executor 始终按租户、Run、步骤顺序读取计划。
+CREATE INDEX IF NOT EXISTS idx_agent_step_tenant_run
+ON agent_step (tenant_id, run_id, step_no);
 
 CREATE TABLE IF NOT EXISTS tool_call_log (
     id BIGSERIAL PRIMARY KEY,
@@ -177,7 +188,10 @@ CREATE TABLE IF NOT EXISTS tool_call_log (
     step_no INT,
     tool_code VARCHAR(128) NOT NULL,
     tool_version VARCHAR(32),
-    idempotency_key VARCHAR(255),
+    idempotency_key VARCHAR(255) NOT NULL,
+    attempt_no INT NOT NULL DEFAULT 1,
+    claim_token VARCHAR(64),
+    lease_expires_at TIMESTAMP,
     input_json JSONB,
     output_json JSONB,
     status VARCHAR(32) NOT NULL,
@@ -185,20 +199,29 @@ CREATE TABLE IF NOT EXISTS tool_call_log (
     review_required BOOLEAN DEFAULT FALSE,
     duration_ms BIGINT,
     error_message TEXT,
-    created_at TIMESTAMP DEFAULT NOW()
+    created_at TIMESTAMP DEFAULT NOW(),
+    updated_at TIMESTAMP DEFAULT NOW(),
+    UNIQUE (tenant_id, idempotency_key)
 );
 CREATE INDEX IF NOT EXISTS idx_tool_call_log_run ON tool_call_log (run_id);
+CREATE INDEX IF NOT EXISTS idx_tool_call_log_tenant_run_step
+ON tool_call_log (tenant_id, run_id, step_no, attempt_no);
 
 CREATE TABLE IF NOT EXISTS agent_state_snapshot (
     id BIGSERIAL PRIMARY KEY,
     tenant_id VARCHAR(64) NOT NULL,
     run_id VARCHAR(128) NOT NULL,
+    snapshot_id VARCHAR(192) NOT NULL,
+    snapshot_version INT NOT NULL DEFAULT 1,
     step_no INT,
-    snapshot_type VARCHAR(64),
+    snapshot_type VARCHAR(64) NOT NULL,
     state_json JSONB NOT NULL,
-    created_at TIMESTAMP DEFAULT NOW()
+    created_at TIMESTAMP DEFAULT NOW(),
+    UNIQUE (tenant_id, run_id, snapshot_id)
 );
 CREATE INDEX IF NOT EXISTS idx_agent_state_snapshot_run ON agent_state_snapshot (run_id);
+CREATE INDEX IF NOT EXISTS idx_agent_state_snapshot_tenant_run
+ON agent_state_snapshot (tenant_id, run_id, created_at);
 
 CREATE TABLE IF NOT EXISTS trace_span (
     id BIGSERIAL PRIMARY KEY,
